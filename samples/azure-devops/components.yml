@@ -1,12 +1,18 @@
 # components.yml for the Azure DevOps pipeline sample (samples/azure-devops/pipeline.yml).
-# A plain name matches every version. Add the version you run to get only CVEs that affect it.
+# Put this file in the root of the project repo. Versions are read from the project's own files
+# (paths are relative to this file), so upgrades are picked up automatically: nothing to type, no database.
 components:
-  - name: nginx
-    version: 1.24.0          # example: replace with the version you run
-  - name: PostgreSQL
-    version: "16.2"          # quote versions like 16.10 so YAML keeps them as text
   - name: Ruby On Rails
-    products: [rails]        # other names CVE records use for it (Rails CVEs list product "rails")
+    products: [rails]              # Rails CVEs list the product as "rails"
+    versionFrom: Gemfile.lock      # reads "rails (7.1.3)"
+  - name: nginx
+    versionFrom: Dockerfile        # reads "FROM nginx:1.24.0"
+  - name: PostgreSQL
+    package: postgres              # the Docker image is called "postgres"
+    versionFrom: docker-compose.yml  # reads "image: postgres:16.2"
+  # Not in the project files (e.g. installed directly on a server)? Type the version instead:
+  # - name: Redis
+  #   version: 7.2.4
 
 filters:
   severity: "High"

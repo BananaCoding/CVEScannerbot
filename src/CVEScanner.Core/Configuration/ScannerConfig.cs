@@ -37,8 +37,11 @@ public sealed class FilterConfig
 /// A component to watch. In components.yml either a plain name ("nginx" = any version) or
 /// a mapping with the version you run: { name: nginx, version: 1.24.0 }.
 /// <see cref="Products"/> are extra names the CVE records use for it, e.g. Ruby On Rails is listed as "rails".
+/// <see cref="VersionFrom"/> reads the version from a project file instead (Gemfile.lock, Dockerfile, docker-compose.yml);
+/// <see cref="Package"/> is the gem or image name to look for there (default: first of Products, else Name).
 /// </summary>
-public sealed record ComponentConfig(string Name, string? Version = null, IReadOnlyList<string>? Products = null)
+public sealed record ComponentConfig(string Name, string? Version = null, IReadOnlyList<string>? Products = null,
+    string? VersionFrom = null, string? Package = null)
 {
     public IEnumerable<string> AllNames => Products is null ? [Name] : Products.Prepend(Name);
 
@@ -46,6 +49,7 @@ public sealed record ComponentConfig(string Name, string? Version = null, IReadO
 
     public bool Equals(ComponentConfig? other) =>
         other is not null && Name == other.Name && Version == other.Version &&
+        VersionFrom == other.VersionFrom && Package == other.Package &&
         (Products ?? []).SequenceEqual(other.Products ?? []);
 
     public override int GetHashCode() => HashCode.Combine(Name, Version);
