@@ -1,0 +1,112 @@
+# ---------------------------------------------------------------------------------------------
+# Sample Azure DevOps pipeline: run CVEScanner every day.
+#
+# It installs the CVEScanner .NET tool, scans cve.org for new CVEs that match components.yml,
+# sends them to the notifiers enabled in components.yml (MS Teams / Azure DevOps work items),
+# shows each finding as a warning on the run summary, and publishes the report as an artifact.
+#
+# Setup (see README "Run on Azure DevOps Pipelines"):
+#   1. Put this file and a components.yml in a repo, then create a pipeline from this file.
+#   2. Library > Variable groups > create "cvescanner-secrets" with a SECRET variable
+#      CVESCANNER_TEAMS_WEBHOOK (only needed if the teams notifier is enabled).
+#   3. To create work items, give "<Project> Build Service (<Org>)" the
+#      "Edit work items in this node" permission on the target area path.
+# ---------------------------------------------------------------------------------------------
+
+trigger: none   # don't run on commits
+pr: none
+
+schedules:
+  - cron: "0 1 * * *"   # every day 01:00 UTC = 08:00 Asia/Bangkok
+    displayName: Daily CVE scan
+    branches:
+      include: [main]
+    always: true         # run even when there are no new commits
+
+parameters:              # shown when you click "Run pipeline" manually
+  - name: since
+    displayName: Look-back window (e.g. 24h, 7d)
+    type: string
+    default: 24h
+  - name: dryRun
+    displayName: Dry run (print only, no notifications)
+    type: boolean
+    default: false
+  - name: failOnFindings
+    displayName: Fail the run when CVEs are found
+    type: boolean
+    default: false
+  - name: toolSource
+    displayName: Install CVEScanner from
+    type: string
+    default: nuget
+    values:
+      - nuget    # the published package on nuget.org (normal use)
+      - source   # build from this repo (only when this pipeline lives in the CVEScannerbot repo)
+
+variables:
+  - group: cvescanner-secrets      # holds secret CVESCANNER_TEAMS_WEBHOOK
+  - name: configPath
+    value: components.yml
+  - name: toolVersion
+    value: ''                      # empty = latest; pin e.g. 0.1.0 for repeatable runs
+  - name: toolPath
+    value: $(Pipeline.Workspace)/.tools
+
+pool:
+  vmImage: ubuntu-latest
+
+steps:
+  - checkout: self
+    fetchDepth: 1
+
+  - task: UseDotNet@2
+    displayName: Install .NET SDK
+    inputs:
+      packageType: sdk
+      version: 10.0.x              # bump to 11.0.x when CVEScanner targets .NET 11
+
+  - ${{ if eq(parameters.toolSource, 'nuget') }}:
+      - bash: |
+          set -euo pipefail
+          dotnet tool install CVEScanner --tool-path "$TOOL_PATH" ${TOOL_VERSION:+--version "$TOOL_VERSION"}
+          echo "##vso[task.prependpath]$TOOL_PATH"
+        displayName: Install CVEScanner (nuget.org)
+        env:
+          TOOL_PATH: $(toolPath)
+          TOOL_VERSION: $(toolVersion)
+
+  - ${{ if eq(parameters.toolSource, 'source') }}:
+      - bash: |
+          set -euo pipefail
+          dotnet pack src/CVEScanner.Cli -c Release -o "$PKG_DIR"
+          dotnet tool install CVEScanner --tool-path "$TOOL_PATH" --add-source "$PKG_DIR" --prerelease
+          echo "##vso[task.prependpath]$TOOL_PATH"
+        displayName: Build and install CVEScanner (source)
+        env:
+          TOOL_PATH: $(toolPath)
+          PKG_DIR: $(Agent.TempDirectory)/nupkg
+
+  - bash: |
+      set -euo pipefail
+      args=(scan --config "$CONFIG_PATH" --since "$SINCE" --output "$REPORT")
+      if [ "$DRY_RUN" = "True" ]; then args+=(--dry-run); fi
+      if [ "$FAIL_ON_FINDINGS" = "True" ]; then args+=(--fail-on-findings); fi
+      cvescanner "${args[@]}"
+    displayName: Scan for CVEs
+    env:
+      CONFIG_PATH: $(configPath)
+      SINCE: ${{ parameters.since }}
+      DRY_RUN: ${{ parameters.dryRun }}
+      FAIL_ON_FINDINGS: ${{ parameters.failOnFindings }}
+      REPORT: $(Build.ArtifactStagingDirectory)/cve-report.txt
+      # Secret variables are NOT exposed to scripts automatically; map them explicitly.
+      CVESCANNER_TEAMS_WEBHOOK: $(CVESCANNER_TEAMS_WEBHOOK)
+      # The pipeline's own short-lived token: no personal PAT to store or rotate.
+      # Use with azuredevops notifier settings: patEnv: SYSTEM_ACCESSTOKEN, authScheme: Bearer
+      SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+
+  - publish: $(Build.ArtifactStagingDirectory)/cve-report.txt
+    artifact: cve-report-$(System.JobAttempt)
+    displayName: Publish CVE report
+    condition: succeededOrFailed()

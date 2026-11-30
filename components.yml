@@ -1,0 +1,24 @@
+# CVEScanner configuration
+components:
+  - "nginx"
+  - "Ruby On Rails"
+  - "PostgreSQL"
+
+filters:
+  severity: "High"        # minimum: None | Low | Medium | High | Critical
+  includeUnscored: false  # also report CVEs with no CVSS score yet
+
+# Notifier plugins. Secrets are NEVER written here: each one names an environment variable.
+notifiers:
+  - type: teams
+    enabled: false
+    settings:
+      webhookUrlEnv: CVESCANNER_TEAMS_WEBHOOK
+
+  - type: azuredevops
+    enabled: false
+    settings:
+      organization: your-org
+      project: your-project
+      workItemType: User Story
+      patEnv: AZDO_PAT
