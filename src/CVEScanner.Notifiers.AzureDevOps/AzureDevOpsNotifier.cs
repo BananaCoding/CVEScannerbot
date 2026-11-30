@@ -91,6 +91,8 @@ public sealed class AzureDevOpsNotifier(HttpClient httpClient, AzureDevOpsOption
         sb.Append(CultureInfo.InvariantCulture, $"<li>Severity: {cve.Severity} (CVSS {cve.CvssScore?.ToString("0.0", CultureInfo.InvariantCulture) ?? "None"})</li>");
         sb.Append(CultureInfo.InvariantCulture, $"<li>Published: {cve.Published?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "None"}</li>");
         sb.Append(CultureInfo.InvariantCulture, $"<li>Matched components: {E(string.Join(", ", cve.MatchedComponents))}</li>");
+        if (CVEScanner.Core.Output.CveTextFormatter.VersionCheck(cve) is { } versionCheck)
+            sb.Append(CultureInfo.InvariantCulture, $"<li>Version check: {E(versionCheck)}</li>");
         sb.Append(CultureInfo.InvariantCulture, $"<li>Known exploited (CISA KEV): {(cve.KnownExploited ? "Yes" : "No")}</li></ul>");
         if (cve.References.Count > 0)
         {

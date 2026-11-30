@@ -35,6 +35,7 @@ public static class CveRecordParser
             CvssVersion = version,
             Severity = severity,
             AffectedProducts = AffectedProducts(cna),
+            Affected = allContainers.SelectMany(AffectedWithVersions).ToList(),
             References = allContainers.SelectMany(References).Distinct().ToList(),
             KnownExploited = adps.Any(IsKev),
         };
@@ -73,6 +74,19 @@ public static class CveRecordParser
             .Where(s => s.Length > 0)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
+
+    private static IEnumerable<AffectedProduct> AffectedWithVersions(JsonElement container) =>
+        Array(container, "affected").Select(x => new AffectedProduct(
+            Str(x, "vendor") ?? "",
+            Str(x, "product") ?? "",
+            Str(x, "defaultStatus"),
+            Array(x, "versions")
+                .Where(v => Str(v, "version") is not null)
+                .Select(v => new AffectedVersion(
+                    Str(v, "version")!, Str(v, "status") ?? "unknown",
+                    Str(v, "lessThan"), Str(v, "lessThanOrEqual"), Str(v, "versionType")))
+                .ToList()))
+        .Where(p => p.Label.Length > 0);
 
     private static IEnumerable<string> References(JsonElement container) =>
         Array(container, "references").Select(r => Str(r, "url")).OfType<string>();

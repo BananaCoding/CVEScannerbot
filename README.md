@@ -18,6 +18,7 @@ dotnet tool install -g CVEScanner
 cvescanner init                      # writes a sample components.yml
 cvescanner scan --dry-run            # print matches, send nothing
 cvescanner scan --since 7d           # look back 7 days (max ~30d)
+cvescanner scan --since auto         # in Azure Pipelines: continue from the last successful scan
 cvescanner scan --include-updated    # also older CVEs whose record changed (e.g. newly scored)
 cvescanner scan -c ./my.yml --fail-on-findings   # exit 1 if anything matched (CI)
 cvescanner scan -o report.txt        # also write the report to a file
@@ -28,13 +29,18 @@ cvescanner notifiers                 # list available notifier plugins
 
 ```yaml
 components:
-  - "nginx"
-  - "Ruby On Rails"
-  - "PostgreSQL"
+  - name: nginx
+    version: 1.24.0       # only CVEs that affect 1.24.0
+  - name: PostgreSQL
+    version: "16.2"
+  - name: Ruby On Rails   # no version = any version
+    products: [rails]     # extra names CVE records use for the product
 
 filters:
   severity: "High"        # High = High and Critical
   includeUnscored: false
+  includeUnverifiedVersions: true
+  includeOtherProducts: false
 
 notifiers:
   - type: teams
@@ -47,6 +53,21 @@ notifiers:
       workItemType: User Story
       patEnv: AZDO_PAT
 ```
+
+#### Version check
+
+When a component has a `version`, CVEScanner reads the CVE record's `affected` list (from the CNA and from CISA's ADP data) and compares versions by their numbers (`1.24` = `1.24.0` < `1.24.10`):
+
+| Result | Meaning | Reported? |
+|---|---|---|
+| **affected** | your version is in an affected range (e.g. `1.20.0` to `< 1.25.3`, `1.24.x`, or listed exactly) | yes |
+| **not affected** | the record has version data and your version is outside it (or listed as `unaffected`) | no |
+| **not verified** | the record has no usable version data (`n/a`, commit hashes) | yes, marked "please check manually" |
+| **other product** | the record's affected list names other products only (e.g. *pgjdbc*, or *psqlODBC* from the PostgreSQL vendor); your component is only mentioned in the text | no (set `includeOtherProducts: true` to show them, marked "likely not yours") |
+
+Set `includeUnverifiedVersions: false` to report only **affected** CVEs. Versions are compared against the CVE's **product** name, not the vendor; if the records call your software something else, add it under `products:` (e.g. Ruby On Rails → `rails`, `actionpack`).
+
+Running two versions? List the component twice, once per version. The result shows as `Version Check:` in the text report, the Teams card and the work item.
 
 ### Output
 
@@ -105,11 +126,22 @@ In the run, every finding appears as a warning on the summary page and the step 
 | Azure Pipelines (recommended) | `patEnv: SYSTEM_ACCESSTOKEN`, `authScheme: Bearer` | `$(System.AccessToken)`: short-lived, nothing to store |
 | Anywhere else | `patEnv: AZDO_PAT` (default), `authScheme: Basic` (default) | a PAT with *Work Items: Read & Write*, kept in a secret store |
 
-> The schedule runs every 24h and scans `--since 24h`. If a run is delayed or skipped, CVEs from the gap can be missed: rerun manually with a larger window (e.g. `48h`). Azure DevOps work items are de-duplicated, so overlapping windows are safe there; Teams may show a CVE twice.
+### How it remembers what was already reported (no database, no state file)
+
+The sample pipeline uses `--since auto`. The pipeline's own run history is the memory:
+
+1. When a real scan (not `--dry-run`) finishes and every notifier succeeded, CVEScanner tags the run `cvescanner-scanned`.
+2. The next run asks the Azure DevOps Build API for the latest tagged run of the same pipeline and scans from **that run's start time** up to **its own start time**.
+3. cve.org's delta log lists each CVE as "new" exactly once, so back-to-back windows mean **no repeats and no gaps**:
+   - a missed or failed day is caught up by the next run (up to ~30 days, the delta log's limit);
+   - a failed notifier leaves the run untagged, so the next run retries that window (Teams may then show those CVEs again; Azure DevOps work items are still de-duplicated);
+   - dry runs and manual runs with a fixed `--since` (e.g. `7d`) never move the window.
+
+Needs `SYSTEM_ACCESSTOKEN: $(System.AccessToken)` in the scan step's `env` (already in the sample). Outside a pipeline, `auto` simply means the last 24h.
 
 ## How it works
 
-1. **Source:** reads the CVE Program's official delta log ([CVEProject/cvelistV5](https://github.com/CVEProject/cvelistV5)) to find CVEs published in the `--since` window (plus updated ones with `--include-updated`), then fetches each record from the public CVE Services API (`cveawg.mitre.org`).
+1. **Source:** reads the CVE Program's official delta log ([CVEProject/cvelistV5](https://github.com/CVEProject/cvelistV5)) to find CVEs published in the scan window (`--since`, or `auto` in pipelines) (plus updated ones with `--include-updated`), then fetches each record from the public CVE Services API (`cveawg.mitre.org`).
 2. **Filter:** whole-word, case-insensitive match of each component against the affected products and the summary. Keeps CVEs whose highest CVSS score (CNA or CISA ADP) is at or above `filters.severity`.
 3. **Notify:** sends the matches to every enabled notifier plugin. One failing notifier does not stop the others.
 

@@ -15,13 +15,19 @@ public sealed record CveRecord
 
     /// <summary>"vendor product" strings from the affected[] section.</summary>
     public IReadOnlyList<string> AffectedProducts { get; init; } = [];
+
+    /// <summary>Affected products with their version ranges (CNA and ADP containers), used for version checks.</summary>
+    public IReadOnlyList<AffectedProduct> Affected { get; init; } = [];
     public IReadOnlyList<string> References { get; init; } = [];
 
     /// <summary>True when CISA lists it in the Known Exploited Vulnerabilities catalog.</summary>
     public bool KnownExploited { get; init; }
 
-    /// <summary>Components from components.yml that this CVE matched. Set by the filter.</summary>
+    /// <summary>Components from components.yml that this CVE matched (e.g. "nginx 1.24.0"). Set by the filter.</summary>
     public IReadOnlyList<string> MatchedComponents { get; init; } = [];
+
+    /// <summary>Same matches with the version check result. Set by the filter.</summary>
+    public IReadOnlyList<ComponentMatch> ComponentMatches { get; init; } = [];
 
     public string CveOrgUrl => $"https://www.cve.org/CVERecord?id={Id}";
 }

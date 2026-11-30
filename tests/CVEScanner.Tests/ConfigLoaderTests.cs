@@ -18,7 +18,7 @@ public class ConfigLoaderTests
               severity: "High"
             """);
 
-        Assert.Equal(["nginx", "Ruby On Rails", "PostgreSQL"], config.Components);
+        Assert.Equal(["nginx", "Ruby On Rails", "PostgreSQL"], config.Components.Select(c => c.Name));
         Assert.Equal(Severity.High, config.Filters.MinimumSeverity);
         Assert.False(config.Filters.IncludeUnscored);
         Assert.Empty(config.Notifiers);
@@ -30,7 +30,7 @@ public class ConfigLoaderTests
         var config = ConfigLoader.Parse("""
             components: ["nginx", " NGINX ", "", "PostgreSQL"]
             """);
-        Assert.Equal(["nginx", "PostgreSQL"], config.Components);
+        Assert.Equal(["nginx", "PostgreSQL"], config.Components.Select(c => c.Name));
     }
 
     [Fact]

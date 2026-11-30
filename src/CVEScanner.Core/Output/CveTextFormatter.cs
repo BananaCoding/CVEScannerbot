@@ -16,6 +16,8 @@ public static class CveTextFormatter
         sb.AppendLine($"Severity: {cve.Severity} - {cvssLabel}: {Score(cve.CvssScore)}");
         sb.AppendLine($"Published Time: {cve.Published?.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture) ?? "None"}");
         sb.AppendLine($"Matched Components: {string.Join(", ", cve.MatchedComponents)}");
+        if (VersionCheck(cve) is { } versionCheck)
+            sb.AppendLine($"Version Check: {versionCheck}");
         sb.AppendLine($"Known Exploited (CISA KEV): {(cve.KnownExploited ? "Yes" : "No")}");
         sb.AppendLine($"Link: {cve.CveOrgUrl}");
         sb.AppendLine("References:");
@@ -28,6 +30,21 @@ public static class CveTextFormatter
         cves.Count == 0
             ? "✅ No new CVEs detected for your components."
             : string.Join(Environment.NewLine, cves.Select(Format));
+
+    /// <summary>"nginx 1.24.0 is affected; PostgreSQL 16.2 not verified (no version data in the CVE)". Null if no versions configured.</summary>
+    public static string? VersionCheck(CveRecord cve)
+    {
+        var checkedMatches = cve.ComponentMatches.Where(m => m.Status != VersionStatus.NotChecked).ToList();
+        if (checkedMatches.Count == 0) return null;
+        return string.Join("; ", checkedMatches.Select(m => m.Status switch
+        {
+            VersionStatus.Affected => $"{m.Label} is affected",
+            VersionStatus.OtherProduct =>
+                $"{m.Label} not verified: the CVE lists {string.Join(", ", cve.Affected.Select(a => a.Label).Distinct())}, " +
+                $"not {m.Name} (likely not yours, please check)",
+            _ => $"{m.Label} not verified (no usable version data in the CVE record, please check manually)",
+        }));
+    }
 
     private static string Score(double? score) =>
         score?.ToString("0.0", CultureInfo.InvariantCulture) ?? "None";

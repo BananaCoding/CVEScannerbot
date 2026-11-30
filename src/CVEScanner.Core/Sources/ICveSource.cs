@@ -8,8 +8,9 @@ public interface ICveSource
     string Name { get; }
 
     /// <summary>
-    /// Returns CVEs published since <paramref name="since"/>; with <paramref name="includeUpdated"/>,
-    /// also older CVEs whose record was updated in that window (new score, references, ...).
+    /// Returns CVEs published from <paramref name="since"/> up to (not including) <paramref name="until"/>
+    /// (null = now); with <paramref name="includeUpdated"/>, also older CVEs whose record was updated in that window.
     /// </summary>
-    Task<IReadOnlyList<CveRecord>> GetChangedSinceAsync(DateTimeOffset since, bool includeUpdated, CancellationToken cancellationToken);
+    Task<IReadOnlyList<CveRecord>> GetChangedSinceAsync(DateTimeOffset since, DateTimeOffset? until, bool includeUpdated,
+        CancellationToken cancellationToken);
 }

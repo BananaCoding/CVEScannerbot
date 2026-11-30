@@ -20,27 +20,62 @@ public static class ConfigLoader
 
     public static ScannerConfig Parse(string yaml)
     {
-        ScannerConfig config;
+        RawConfig raw;
         try
         {
-            config = Deserializer.Deserialize<ScannerConfig?>(yaml) ?? new ScannerConfig();
+            raw = Deserializer.Deserialize<RawConfig?>(yaml) ?? new RawConfig();
         }
         catch (YamlDotNet.Core.YamlException ex)
         {
             throw new ConfigException($"Invalid YAML: {ex.Message}", ex);
         }
 
+        var config = new ScannerConfig
+        {
+            Components = raw.Components.Select(ToComponent).OfType<ComponentConfig>()
+                .DistinctBy(c => (c.Name.ToUpperInvariant(), c.Version?.ToUpperInvariant()))
+                .ToList(),
+            Filters = raw.Filters,
+            Notifiers = raw.Notifiers,
+        };
         Validate(config);
         return config;
     }
 
+    /// <summary>"nginx" or { name: nginx, version: 1.24.0 }.</summary>
+    private static ComponentConfig? ToComponent(object? item)
+    {
+        switch (item)
+        {
+            case string name:
+                return string.IsNullOrWhiteSpace(name) ? null : new ComponentConfig(name.Trim());
+
+            case IDictionary<object, object?> map:
+                var fields = map.Where(kv => kv.Value is not IEnumerable<object>)
+                    .ToDictionary(kv => kv.Key.ToString() ?? "", kv => kv.Value?.ToString()?.Trim(), StringComparer.OrdinalIgnoreCase);
+                var products = map.FirstOrDefault(kv => string.Equals(kv.Key.ToString(), "products", StringComparison.OrdinalIgnoreCase)).Value switch
+                {
+                    null => null,
+                    IEnumerable<object> list => list.Select(x => x?.ToString()?.Trim()).OfType<string>().Where(x => x.Length > 0).ToList(),
+                    var single => [single.ToString()!.Trim()],
+                };
+                if (fields.GetValueOrDefault("name") is not { Length: > 0 } n)
+                    throw new ConfigException("components: each mapping needs a 'name', e.g. { name: nginx, version: 1.24.0 }.");
+                var version = fields.GetValueOrDefault("version");
+                if (version is { Length: > 0 } && Filtering.VersionMatcher.ParseVersion(version) is null)
+                    throw new ConfigException($"components: version '{version}' of {n} is not a dotted number like 1.24.0.");
+                return new ComponentConfig(n, string.IsNullOrEmpty(version) ? null : version, products is { Count: > 0 } ? products : null);
+
+            case null:
+                return null;
+
+            default:
+                throw new ConfigException("components: each entry must be a name or { name, version }.");
+        }
+    }
+
     private static void Validate(ScannerConfig config)
     {
-        config.Components = config.Components
-            .Where(c => !string.IsNullOrWhiteSpace(c))
-            .Select(c => c.Trim())
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
 
         if (config.Components.Count == 0)
             throw new ConfigException("components: at least one component is required.");
@@ -52,6 +87,14 @@ public static class ConfigLoader
         if (config.Notifiers.Any(n => string.IsNullOrWhiteSpace(n.Type)))
             throw new ConfigException("notifiers: every entry needs a 'type'.");
     }
+}
+
+/// <summary>components.yml as written; components may be strings or mappings.</summary>
+internal sealed class RawConfig
+{
+    public List<object?> Components { get; set; } = [];
+    public FilterConfig Filters { get; set; } = new();
+    public List<NotifierConfig> Notifiers { get; set; } = [];
 }
 
 public sealed class ConfigException(string message, Exception? inner = null) : Exception(message, inner);

@@ -31,6 +31,8 @@ internal static class AzurePipelines
             yield return "##vso[task.complete result=SucceededWithIssues;]";
     }
 
+    public static string AddBuildTag(string tag) => $"##vso[build.addbuildtag]{Escape(tag)}";
+
     /// <summary>Escapes a message so it can't break out of / inject another logging command.</summary>
     internal static string Escape(string message) =>
         message.Replace("%", "%AZP25", StringComparison.Ordinal)
