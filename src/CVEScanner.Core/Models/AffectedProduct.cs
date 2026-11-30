@@ -32,7 +32,8 @@ public enum VersionStatus
 }
 
 /// <summary>A component from components.yml that a CVE matched, with the version check result.</summary>
-public sealed record ComponentMatch(string Name, string? Version, VersionStatus Status)
+/// <param name="Fix">Upgrade advice when affected, e.g. "7.1.4 or later"; null when the CVE lists no fix.</param>
+public sealed record ComponentMatch(string Name, string? Version, VersionStatus Status, string? Fix = null)
 {
     public string Label => Version is null ? Name : $"{Name} {Version}";
 }

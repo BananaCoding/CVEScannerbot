@@ -67,6 +67,14 @@ When a component has a `version`, CVEScanner reads the CVE record's `affected` l
 
 Set `includeUnverifiedVersions: false` to report only **affected** CVEs. Versions are compared against the CVE's **product** name, not the vendor; if the records call your software something else, add it under `products:` (e.g. Ruby On Rails → `rails`, `actionpack`).
 
+**Which version to upgrade to:** for an affected version, CVEScanner also says where the fix is, taken from the end of the affected range your version is in (or the first `unaffected` version above yours). It picks the closest fix in your release line, not the newest major version:
+
+```
+Version Check: Ruby On Rails 7.1.3 is affected, upgrade Ruby On Rails to 7.1.4 or later
+```
+
+When the record lists no fix yet, it says `is affected (no fixed version listed yet, check the references)`. CVEScanner never changes your code: a developer upgrades and runs the tests (Dependabot or Renovate can open upgrade PRs if you want that automated).
+
 Running two versions? List the component twice, once per version. The result shows as `Version Check:` in the text report, the Teams card and the work item.
 
 ### Output

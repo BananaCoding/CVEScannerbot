@@ -38,7 +38,8 @@ public static class CveTextFormatter
         if (checkedMatches.Count == 0) return null;
         return string.Join("; ", checkedMatches.Select(m => m.Status switch
         {
-            VersionStatus.Affected => $"{m.Label} is affected",
+            VersionStatus.Affected when m.Fix is not null => $"{m.Label} is affected, upgrade {m.Name} to {m.Fix}",
+            VersionStatus.Affected => $"{m.Label} is affected (no fixed version listed yet, check the references)",
             VersionStatus.OtherProduct =>
                 $"{m.Label} not verified: the CVE lists {string.Join(", ", cve.Affected.Select(a => a.Label).Distinct())}, " +
                 $"not {m.Name} (likely not yours, please check)",

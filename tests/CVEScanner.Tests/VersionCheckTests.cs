@@ -243,6 +243,73 @@ public class VersionCheckTests
         Assert.Contains("the CVE lists pgjdbc pgjdbc, not PostgreSQL", CveTextFormatter.Format(shown[0]));
     }
 
+    // ---- upgrade advice ---------------------------------------------------
+
+    private static readonly Regex Rails = new(@"(?<![\w-])rails(?![\w-])", RegexOptions.IgnoreCase);
+
+    private static AffectedProduct RailsRanges(params AffectedVersion[] versions) => new("rails", "rails", "unaffected", versions);
+
+    [Theory]
+    [InlineData("7.1.3", "7.1.4 or later")]     // closest fix in the same release line, not 8.x
+    [InlineData("7.0.2", "7.0.8.5 or later")]
+    [InlineData("6.1.0", "6.1.7.9 or later")]
+    public void Fix_is_the_end_of_the_range_your_version_is_in(string installed, string expected)
+    {
+        var rails = RailsRanges(
+            new AffectedVersion("0", "affected", LessThan: "6.1.7.9"),
+            new AffectedVersion("7.0.0", "affected", LessThan: "7.0.8.5"),
+            new AffectedVersion("7.1.0", "affected", LessThan: "7.1.4"));
+        Assert.Equal(expected, VersionMatcher.FindFix([rails], Rails, installed));
+    }
+
+    [Fact]
+    public void Fix_after_less_than_or_equal()
+    {
+        var rails = RailsRanges(new AffectedVersion("7.1.0", "affected", LessThanOrEqual: "7.1.3"));
+        Assert.Equal("a version later than 7.1.3", VersionMatcher.FindFix([rails], Rails, "7.1.2"));
+    }
+
+    [Fact]
+    public void Fix_from_unaffected_versions_when_default_is_affected()
+    {
+        var nginx = Nginx_("affected",
+            new AffectedVersion("1.25.3", "unaffected", LessThan: "1.25.*"),
+            new AffectedVersion("1.26.1", "unaffected"));
+        Assert.Equal("1.25.3 or later", VersionMatcher.FindFix([nginx], Nginx, "1.24.0"));
+    }
+
+    [Theory]
+    [InlineData("*")]            // still affected in every later version
+    [InlineData(null)]           // exact affected version, no fix listed
+    public void No_fix_listed(string? lessThan)
+    {
+        var rails = RailsRanges(new AffectedVersion("7.1.3", "affected", LessThan: lessThan));
+        Assert.Null(VersionMatcher.FindFix([rails], Rails, "7.1.3"));
+    }
+
+    [Fact]
+    public void Output_tells_which_version_to_upgrade_to()
+    {
+        var cve = Parse(RecordWithRange);   // nginx 1.20.0 ..< 1.25.3 affected
+        var match = new CveFilter([new ComponentConfig("nginx", "1.24.0")], new FilterConfig()).Apply([cve]).Single();
+
+        Assert.Equal("1.25.3 or later", match.ComponentMatches.Single().Fix);
+        Assert.Contains("Version Check: nginx 1.24.0 is affected, upgrade nginx to 1.25.3 or later", CveTextFormatter.Format(match));
+    }
+
+    [Fact]
+    public void Output_says_when_no_fix_is_listed()
+    {
+        var cve = Fixtures.Cve(summary: "Bug in nginx") with
+        {
+            Affected = [Nginx_(null, new AffectedVersion("1.24.0", "affected"))],
+            AffectedProducts = ["F5 NGINX Open Source"],
+        };
+        var match = new CveFilter([new ComponentConfig("nginx", "1.24.0")], new FilterConfig()).Apply([cve]).Single();
+
+        Assert.Contains("nginx 1.24.0 is affected (no fixed version listed yet", CveTextFormatter.Format(match));
+    }
+
     [Fact]
     public void Output_shows_version_check_only_when_versions_are_configured()
     {

@@ -51,7 +51,10 @@ public sealed class CveFilter
                 VersionStatus.OtherProduct => _filters.IncludeOtherProducts,
                 _ => true,
             };
-            if (keep) matches.Add(new ComponentMatch(component.Name, component.Version, status));
+            if (!keep) continue;
+
+            var fix = status == VersionStatus.Affected ? VersionMatcher.FindFix(cve.Affected, pattern, component.Version!) : null;
+            matches.Add(new ComponentMatch(component.Name, component.Version, status, fix));
         }
 
         return cve with

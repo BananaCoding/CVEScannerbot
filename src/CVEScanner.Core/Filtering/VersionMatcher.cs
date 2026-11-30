@@ -29,6 +29,40 @@ public static partial class VersionMatcher
         return verdicts.All(v => v == VersionStatus.NotAffected) ? VersionStatus.NotAffected : VersionStatus.Unverified;
     }
 
+    /// <summary>
+    /// The closest version above yours that fixes the CVE, e.g. "7.1.4 or later" for rails 7.1.3 when the record
+    /// says 7.1.0 ..&lt; 7.1.4 is affected. Taken from the end of the affected range your version is in, or from
+    /// an "unaffected" version above yours. Null when the record lists no fix.
+    /// </summary>
+    public static string? FindFix(IReadOnlyCollection<AffectedProduct> affected, Regex productName, string installedVersion)
+    {
+        if (ParseVersion(installedVersion) is not { } installed) return null;
+
+        var candidates = new List<(int[] Version, string Text, bool After)>();
+        foreach (var v in affected.Where(p => productName.IsMatch(p.Product)).SelectMany(p => p.Versions))
+        {
+            if (string.Equals(v.VersionType, "git", StringComparison.OrdinalIgnoreCase)) continue;
+            var status = v.Status.ToLowerInvariant();
+
+            if (status == "affected" && Contains(v, installed) == true)
+            {
+                // "lessThan 7.1.4": 7.1.4 is the fix. "lessThanOrEqual 7.1.3": the fix is something after 7.1.3.
+                if (v.LessThan?.Trim() is { } lt && lt != "*" && ParseVersion(lt) is { } fixedIn)
+                    candidates.Add((fixedIn, lt, false));
+                else if (v.LessThanOrEqual?.Trim() is { } le && le != "*" && ParseVersion(le) is { } lastBad)
+                    candidates.Add((lastBad, le, true));
+            }
+            else if (status == "unaffected" && ParseVersion(v.Version) is { } safe && Compare(safe, installed) > 0)
+            {
+                candidates.Add((safe, v.Version.Trim(), false));
+            }
+        }
+
+        if (candidates.Count == 0) return null;
+        var best = candidates.OrderBy(c => c.Version, Comparer<int[]>.Create(Compare)).First();
+        return best.After ? $"a version later than {best.Text}" : $"{best.Text} or later";
+    }
+
     private static VersionStatus CheckProduct(AffectedProduct product, int[] installed)
     {
         bool affectedHit = false, unaffectedHit = false, usableData = false;
