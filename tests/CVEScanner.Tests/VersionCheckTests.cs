@@ -144,6 +144,17 @@ public class VersionCheckTests
         Assert.Equal(VersionStatus.OtherProduct, VersionMatcher.Check([psqlOdbc], postgres, "16.2"));
     }
 
+    [Theory]
+    [InlineData("Microsoft", ".NET 10.0 installed on Linux", true)]
+    [InlineData("Microsoft", "Microsoft .NET 10.0", true)]            // vendor prefix in the product name
+    [InlineData("Progress", "Telerik UI for .NET MAUI", false)]        // real case CVE-2026-124705
+    [InlineData("Microsoft", "ASP.NET Core 10.0", false)]
+    public void Product_must_start_with_the_component_name(string vendor, string product, bool expected)
+    {
+        var dotnet = new Regex(@"(?<![\w-])\.NET(?![\w-])", RegexOptions.IgnoreCase);
+        Assert.Equal(expected, VersionMatcher.IsProduct(new AffectedProduct(vendor, product, null, []), dotnet));
+    }
+
     [Fact]
     public void Products_aliases_match_how_cve_records_name_the_product()
     {
