@@ -1,0 +1,27 @@
+# components.yml for the Azure DevOps pipeline sample (samples/azure-devops/pipeline.yml).
+components:
+  - "nginx"
+  - "Ruby On Rails"
+  - "PostgreSQL"
+
+filters:
+  severity: "High"
+  includeUnscored: false
+
+notifiers:
+  # Teams: webhook URL comes from the secret pipeline variable CVESCANNER_TEAMS_WEBHOOK.
+  - type: teams
+    enabled: true
+    settings:
+      webhookUrlEnv: CVESCANNER_TEAMS_WEBHOOK
+
+  # Azure DevOps: uses the pipeline's own token, so no PAT is stored anywhere.
+  - type: azuredevops
+    enabled: true
+    settings:
+      organization: your-org
+      project: your-project
+      workItemType: User Story
+      # areaPath: your-project\Security
+      patEnv: SYSTEM_ACCESSTOKEN
+      authScheme: Bearer

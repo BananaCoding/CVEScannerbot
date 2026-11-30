@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/CVEScanner.Cli/CVEScanner.Cli.csproj" />
+    <Project Path="src/CVEScanner.Core/CVEScanner.Core.csproj" />
+    <Project Path="src/CVEScanner.Notifiers.AzureDevOps/CVEScanner.Notifiers.AzureDevOps.csproj" />
+    <Project Path="src/CVEScanner.Notifiers.Teams/CVEScanner.Notifiers.Teams.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/CVEScanner.Tests/CVEScanner.Tests.csproj" />
+  </Folder>
+</Solution>

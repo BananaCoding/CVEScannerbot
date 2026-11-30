@@ -1,0 +1,159 @@
+# CVEScanner
+
+A .NET command-line tool that watches [cve.org](https://www.cve.org/) for new vulnerabilities in the components you use and sends them to MS Teams, Azure DevOps or any other notifier plugin.
+
+Inspired by [CVE-Notifier](https://github.com/agent3137/CVE-Notifier).
+
+## Install
+
+```bash
+dotnet tool install -g CVEScanner
+```
+
+## Usage
+
+```bash
+cvescanner init                      # writes a sample components.yml
+cvescanner scan --dry-run            # print matches, send nothing
+cvescanner scan --since 7d           # look back 7 days (max ~30d)
+cvescanner scan --include-updated    # also older CVEs whose record changed (e.g. newly scored)
+cvescanner scan -c ./my.yml --fail-on-findings   # exit 1 if anything matched (CI)
+cvescanner scan -o report.txt        # also write the report to a file
+cvescanner notifiers                 # list available notifier plugins
+```
+
+### components.yml
+
+```yaml
+components:
+  - "nginx"
+  - "Ruby On Rails"
+  - "PostgreSQL"
+
+filters:
+  severity: "High"        # High = High and Critical
+  includeUnscored: false
+
+notifiers:
+  - type: teams
+    settings:
+      webhookUrlEnv: CVESCANNER_TEAMS_WEBHOOK
+  - type: azuredevops
+    settings:
+      organization: your-org
+      project: your-project
+      workItemType: User Story
+      patEnv: AZDO_PAT
+```
+
+### Output
+
+```
+🚨 CVE-2026-12345 🚨
+Summary: nginx ... allows remote attackers to ...
+Severity: High - CVSS v3.1: 7.5
+Published Time: 2026-11-20T14:02:11
+Matched Components: nginx
+Known Exploited (CISA KEV): No
+Link: https://www.cve.org/CVERecord?id=CVE-2026-12345
+References:
+https://...
+```
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | OK |
+| 1 | Matches found (only with `--fail-on-findings`) |
+| 2 | Configuration error |
+| 3 | CVE source unreachable |
+| 4 | One or more notifiers failed |
+
+## Secrets
+
+Secrets never go in `components.yml` or in code. Each notifier reads its secret from an environment variable whose name you set in the config:
+
+| Notifier | Default env var | What it holds |
+|---|---|---|
+| `teams` | `CVESCANNER_TEAMS_WEBHOOK` | Teams Workflows webhook URL |
+| `azuredevops` | `AZDO_PAT` | Personal Access Token with *Work Items: Read & Write* |
+
+In CI, store these as pipeline or GitHub secrets.
+
+## Run on Azure DevOps Pipelines
+
+A ready-to-copy sample is in [`samples/azure-devops/`](samples/azure-devops/):
+
+- [`pipeline.yml`](samples/azure-devops/pipeline.yml) runs daily at 08:00 (Bangkok time), installs the tool, scans, notifies, and publishes `cve-report.txt` as an artifact. It can also be run manually, with options for look-back window, dry run, and failing the run on findings.
+- [`components.yml`](samples/azure-devops/components.yml) is a config that uses the pipeline's own token for Azure DevOps work items.
+
+**Setup**
+
+1. Copy both files into the repo you want to scan from (`components.yml` at the repo root), then **Pipelines > New pipeline > Existing Azure Pipelines YAML file**.
+2. **Pipelines > Library > + Variable group** named `cvescanner-secrets`. Add `CVESCANNER_TEAMS_WEBHOOK` and click the lock icon so it's **secret**. Allow the pipeline to use the group. (The group must exist even if Teams is disabled; otherwise remove that line from `pipeline.yml`.)
+3. For work items: **Project settings > Boards > Project configuration > Areas >** your area **> Security**. Give **`<Project> Build Service (<Org>)`** *Edit work items in this node*. If the work items go to a different project than the pipeline, also turn off *Limit job authorization scope to current project* in the project's pipeline settings.
+
+In the run, every finding appears as a warning on the summary page and the step turns orange (*succeeded with issues*). It goes red only with `failOnFindings`, or when a notifier fails.
+
+**Azure DevOps auth options** (`azuredevops` notifier):
+
+| Where it runs | Settings | Secret |
+|---|---|---|
+| Azure Pipelines (recommended) | `patEnv: SYSTEM_ACCESSTOKEN`, `authScheme: Bearer` | `$(System.AccessToken)`: short-lived, nothing to store |
+| Anywhere else | `patEnv: AZDO_PAT` (default), `authScheme: Basic` (default) | a PAT with *Work Items: Read & Write*, kept in a secret store |
+
+> The schedule runs every 24h and scans `--since 24h`. If a run is delayed or skipped, CVEs from the gap can be missed: rerun manually with a larger window (e.g. `48h`). Azure DevOps work items are de-duplicated, so overlapping windows are safe there; Teams may show a CVE twice.
+
+## How it works
+
+1. **Source:** reads the CVE Program's official delta log ([CVEProject/cvelistV5](https://github.com/CVEProject/cvelistV5)) to find CVEs published in the `--since` window (plus updated ones with `--include-updated`), then fetches each record from the public CVE Services API (`cveawg.mitre.org`).
+2. **Filter:** whole-word, case-insensitive match of each component against the affected products and the summary. Keeps CVEs whose highest CVSS score (CNA or CISA ADP) is at or above `filters.severity`.
+3. **Notify:** sends the matches to every enabled notifier plugin. One failing notifier does not stop the others.
+
+> Note: many fresh CVEs have no CVSS score yet. Set `includeUnscored: true` to see them anyway.
+
+## Writing a notifier plugin
+
+Implement two interfaces from `CVEScanner.Core.Notifications`:
+
+```csharp
+public sealed class SlackNotifier(HttpClient http, Uri webhook) : INotifier
+{
+    public string Name => "Slack";
+    public Task NotifyAsync(IReadOnlyList<CveRecord> cves, CancellationToken ct) { /* ... */ }
+}
+
+public sealed class SlackNotifierFactory : INotifierFactory
+{
+    public string Type => "slack";   // matches `type:` in components.yml
+    public INotifier Create(NotifierContext ctx) =>
+        new SlackNotifier(ctx.HttpClient, new Uri(ctx.GetSecretFromEnvironment("webhookUrlEnv", "SLACK_WEBHOOK")));
+}
+```
+
+Then register it in `src/CVEScanner.Cli/Program.cs`. Loading external plugin DLLs at runtime is on the roadmap.
+
+## Project layout
+
+```
+src/
+  CVEScanner.Cli/                    # the dotnet tool (System.CommandLine)
+  CVEScanner.Core/                   # config, models, cve.org source, filter, formatter, plugin interfaces
+  CVEScanner.Notifiers.Teams/        # MS Teams plugin
+  CVEScanner.Notifiers.AzureDevOps/  # Azure DevOps work item plugin
+tests/
+  CVEScanner.Tests/                  # xUnit; all HTTP is faked, no network
+```
+
+## Development
+
+```bash
+dotnet build
+dotnet test
+dotnet run --project src/CVEScanner.Cli -- scan --dry-run
+```
+
+### Releasing to NuGet
+
+Push a tag `vX.Y.Z`. The `release` workflow builds, tests, packs and pushes to nuget.org using the `NUGET_API_KEY` repository secret.
