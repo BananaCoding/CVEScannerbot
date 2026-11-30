@@ -40,8 +40,9 @@ public sealed class FilterConfig
 /// <see cref="VersionFrom"/> reads the version from a project file instead (Gemfile.lock, Dockerfile, docker-compose.yml);
 /// <see cref="Package"/> is the gem or image name to look for there (default: first of Products, else Name).
 /// </summary>
+/// <see cref="ExactProduct"/>: the CVE product must be exactly the name (e.g. "Ruby", not "Ruby Driver").
 public sealed record ComponentConfig(string Name, string? Version = null, IReadOnlyList<string>? Products = null,
-    string? VersionFrom = null, string? Package = null)
+    string? VersionFrom = null, string? Package = null, bool ExactProduct = false)
 {
     public IEnumerable<string> AllNames => Products is null ? [Name] : Products.Prepend(Name);
 
@@ -49,7 +50,7 @@ public sealed record ComponentConfig(string Name, string? Version = null, IReadO
 
     public bool Equals(ComponentConfig? other) =>
         other is not null && Name == other.Name && Version == other.Version &&
-        VersionFrom == other.VersionFrom && Package == other.Package &&
+        VersionFrom == other.VersionFrom && Package == other.Package && ExactProduct == other.ExactProduct &&
         (Products ?? []).SequenceEqual(other.Products ?? []);
 
     public override int GetHashCode() => HashCode.Combine(Name, Version);

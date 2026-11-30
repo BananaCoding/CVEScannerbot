@@ -13,13 +13,16 @@ public static partial class VersionMatcher
 {
     /// <param name="productName">Matched against the start of each entry's product field (not the vendor), so e.g.
     /// "PostgreSQL" does not pick up psqlODBC, a different product from the PostgreSQL vendor.</param>
-    public static VersionStatus Check(IReadOnlyCollection<AffectedProduct> affected, Regex productName, string installedVersion)
+    /// <param name="exactProduct">The product field must be exactly the name (plus an optional version), e.g. "Ruby"
+    /// but not "Ruby Driver".</param>
+    public static VersionStatus Check(IReadOnlyCollection<AffectedProduct> affected, Regex productName, string installedVersion,
+        bool exactProduct = false)
     {
         if (ParseVersion(installedVersion) is not { } installed)
             return VersionStatus.Unverified;
 
         var verdicts = affected
-            .Where(p => IsProduct(p, productName))
+            .Where(p => IsProduct(p, productName, exactProduct))
             .Select(p => CheckProduct(p, installed))
             .ToList();
 
@@ -34,20 +37,25 @@ public static partial class VersionMatcher
     /// says 7.1.0 ..&lt; 7.1.4 is affected. Taken from the end of the affected range your version is in, or from
     /// an "unaffected" version above yours. Null when the record lists no fix.
     /// </summary>
-    public static string? FindFix(IReadOnlyCollection<AffectedProduct> affected, Regex productName, string installedVersion)
+    public static string? FindFix(IReadOnlyCollection<AffectedProduct> affected, Regex productName, string installedVersion,
+        bool exactProduct = false)
     {
         if (ParseVersion(installedVersion) is not { } installed) return null;
 
         var candidates = new List<(int[] Version, string Text, bool After)>();
-        foreach (var v in affected.Where(p => IsProduct(p, productName)).SelectMany(p => p.Versions))
+        foreach (var v in affected.Where(p => IsProduct(p, productName, exactProduct)).SelectMany(p => p.Versions))
         {
             if (string.Equals(v.VersionType, "git", StringComparison.OrdinalIgnoreCase)) continue;
             var status = v.Status.ToLowerInvariant();
 
             if (status == "affected" && Contains(v, installed) == true)
             {
+                // GitHub style ">= 8.1, < 8.1.4.1": the upper bound is the fix.
+                if (ParseConstraints(v.Version) is { } constraints &&
+                    constraints.FirstOrDefault(c => c.Op is "<" or "<=") is { Version: not null } upper)
+                    candidates.Add((upper.Version, upper.Text, upper.Op == "<="));
                 // "lessThan 7.1.4": 7.1.4 is the fix. "lessThanOrEqual 7.1.3": the fix is something after 7.1.3.
-                if (v.LessThan?.Trim() is { } lt && lt != "*" && ParseVersion(lt) is { } fixedIn)
+                else if (v.LessThan?.Trim() is { } lt && lt != "*" && ParseVersion(lt) is { } fixedIn)
                     candidates.Add((fixedIn, lt, false));
                 else if (v.LessThanOrEqual?.Trim() is { } le && le != "*" && ParseVersion(le) is { } lastBad)
                     candidates.Add((lastBad, le, true));
@@ -67,14 +75,19 @@ public static partial class VersionMatcher
     /// The product field must START with one of the component's names (after an optional vendor prefix):
     /// ".NET 10.0 installed on Linux" and "Microsoft .NET 10.0" are .NET, but "Telerik UI for .NET MAUI" is not.
     /// </summary>
-    internal static bool IsProduct(AffectedProduct product, Regex productName)
+    internal static bool IsProduct(AffectedProduct product, Regex productName, bool exact = false)
     {
         var name = product.Product.Trim();
         if (product.Vendor.Length > 0 && name.StartsWith(product.Vendor + " ", StringComparison.OrdinalIgnoreCase))
             name = name[(product.Vendor.Length + 1)..];
         var match = productName.Match(name);
-        return match.Success && match.Index == 0;
+        if (!match.Success || match.Index != 0) return false;
+        return !exact || ExactRemainder().IsMatch(name[match.Length..]);
     }
+
+    /// <summary>After the name: nothing, or just a version ("Ruby 3.4", "Ruby v3.4.1").</summary>
+    [GeneratedRegex(@"^\s*(?:v?\d[\w.\-]*)?\s*$", RegexOptions.IgnoreCase)]
+    private static partial Regex ExactRemainder();
 
     private static VersionStatus CheckProduct(AffectedProduct product, int[] installed)
     {
@@ -107,6 +120,10 @@ public static partial class VersionMatcher
     /// <summary>True/false when the entry is usable; null when it can't be interpreted.</summary>
     private static bool? Contains(AffectedVersion v, int[] installed)
     {
+        // GitHub (GHSA) records put the whole range in "version": ">= 8.1, < 8.1.4.1", "< 2.2.25", "= 1.0.3".
+        if (ParseConstraints(v.Version) is { } constraints)
+            return constraints.Any(c => c.Version is null) ? null : constraints.All(c => Satisfies(installed, c));
+
         var upper = v.LessThan ?? v.LessThanOrEqual;
         if (upper is not null)
         {
@@ -127,6 +144,42 @@ public static partial class VersionMatcher
     }
 
     private static bool IsOpenStart(string version) => version.Trim() is "0" or "*" or "";
+
+    internal sealed record Constraint(string Op, int[]? Version, string Text);
+
+    /// <summary>">= 8.1, < 8.1.4.1" → [(>=, 8.1), (<, 8.1.4.1)]. Null when the text has no comparison operator.</summary>
+    internal static IReadOnlyList<Constraint>? ParseConstraints(string text)
+    {
+        var trimmed = text.Trim();
+        if (!(trimmed.Contains('<') || trimmed.Contains('>') || trimmed.StartsWith('='))) return null;
+
+        var result = new List<Constraint>();
+        foreach (var part in trimmed.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var m = ConstraintPattern().Match(part);
+            if (!m.Success) return [new Constraint("?", null, part)];
+            var op = m.Groups[1].Value is "==" or "" ? "=" : m.Groups[1].Value;
+            var versionText = m.Groups[2].Value.Trim();
+            result.Add(new Constraint(op, ParseVersion(versionText), versionText));
+        }
+        return result;
+    }
+
+    private static bool Satisfies(int[] installed, Constraint c)
+    {
+        var cmp = Compare(installed, c.Version!);
+        return c.Op switch
+        {
+            "<" => cmp < 0,
+            "<=" => cmp <= 0,
+            ">" => cmp > 0,
+            ">=" => cmp >= 0,
+            _ => cmp == 0,
+        };
+    }
+
+    [GeneratedRegex(@"^(>=|<=|==|>|<|=)?\s*(\S+)$")]
+    private static partial Regex ConstraintPattern();
 
     /// <summary>
     /// "v1.24.0-rc1" → [1, 24, 0]. Null when it isn't a plain dotted number (e.g. "n/a", a commit hash "3a5b...",
@@ -161,7 +214,7 @@ public static partial class VersionMatcher
     private static bool StartsWith(int[] version, int[] prefix) =>
         version.Length >= prefix.Length && prefix.Select((p, i) => version[i] == p).All(x => x);
 
-    [GeneratedRegex(@"^[vV]?(\d+(?:\.\d+)*)(?=$|[-+_ ~(])")]
+    [GeneratedRegex(@"^[vV]?(\d+(?:\.\d+)*)(?=$|[-+_ ~(]|\.[A-Za-z])")]
     private static partial Regex NumericPrefix();
 
     /// <summary>"1.24.x", "1.24.*", "1.24.X".</summary>
