@@ -5,7 +5,7 @@ namespace CVEScanner.Core.Configuration;
 /// <summary>Shape of components.yml.</summary>
 public sealed class ScannerConfig
 {
-    public List<string> Components { get; set; } = [];
+    public List<ComponentConfig> Components { get; set; } = [];
     public FilterConfig Filters { get; set; } = new();
     public List<NotifierConfig> Notifiers { get; set; } = [];
 }
@@ -18,7 +18,37 @@ public sealed class FilterConfig
     /// <summary>Also report CVEs that have no CVSS score yet (common for brand-new CVEs).</summary>
     public bool IncludeUnscored { get; set; }
 
+    /// <summary>
+    /// For components with a version: also report CVEs whose record has no usable version data
+    /// (marked "version not verified"). Default true, so nothing is silently missed.
+    /// </summary>
+    public bool IncludeUnverifiedVersions { get; set; } = true;
+
+    /// <summary>
+    /// For components with a version: also report CVEs whose affected list names other products only
+    /// (your component is just mentioned in the text, e.g. pgjdbc for PostgreSQL). Default false: hidden.
+    /// </summary>
+    public bool IncludeOtherProducts { get; set; }
+
     public Severity MinimumSeverity => SeverityExtensions.ParseSeverity(Severity);
+}
+
+/// <summary>
+/// A component to watch. In components.yml either a plain name ("nginx" = any version) or
+/// a mapping with the version you run: { name: nginx, version: 1.24.0 }.
+/// <see cref="Products"/> are extra names the CVE records use for it, e.g. Ruby On Rails is listed as "rails".
+/// </summary>
+public sealed record ComponentConfig(string Name, string? Version = null, IReadOnlyList<string>? Products = null)
+{
+    public IEnumerable<string> AllNames => Products is null ? [Name] : Products.Prepend(Name);
+
+    public override string ToString() => Version is null ? Name : $"{Name} {Version}";
+
+    public bool Equals(ComponentConfig? other) =>
+        other is not null && Name == other.Name && Version == other.Version &&
+        (Products ?? []).SequenceEqual(other.Products ?? []);
+
+    public override int GetHashCode() => HashCode.Combine(Name, Version);
 }
 
 /// <summary>

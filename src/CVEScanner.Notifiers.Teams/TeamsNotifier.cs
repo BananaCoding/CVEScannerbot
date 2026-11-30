@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net.Http.Json;
 using CVEScanner.Core.Models;
 using CVEScanner.Core.Notifications;
+using CVEScanner.Core.Output;
 
 namespace CVEScanner.Notifiers.Teams;
 
@@ -66,7 +67,8 @@ public sealed class TeamsNotifier(HttpClient httpClient, Uri webhookUrl, int max
                 new { title = "CVSS", value = cve.CvssScore?.ToString("0.0", CultureInfo.InvariantCulture) ?? "None" },
                 new { title = "Published", value = cve.Published?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "None" },
                 new { title = "Components", value = string.Join(", ", cve.MatchedComponents) },
-            },
+                new { title = "Version check", value = CveTextFormatter.VersionCheck(cve) ?? "" },
+            }.Where(f => f.value.Length > 0).ToArray(),
         };
     }
 }

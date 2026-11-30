@@ -10,9 +10,9 @@ namespace CVEScanner.Core.Scanning;
 public sealed class CveScanner(ICveSource source, IReadOnlyList<INotifier> notifiers, Action<string>? log = null)
 {
     public async Task<ScanResult> RunAsync(ScannerConfig config, DateTimeOffset since, bool dryRun, CancellationToken ct,
-        bool includeUpdated = false)
+        bool includeUpdated = false, DateTimeOffset? until = null)
     {
-        var changed = await source.GetChangedSinceAsync(since, includeUpdated, ct);
+        var changed = await source.GetChangedSinceAsync(since, until, includeUpdated, ct);
         var matches = new CveFilter(config.Components, config.Filters).Apply(changed);
 
         var failures = new List<string>();

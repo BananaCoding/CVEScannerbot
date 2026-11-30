@@ -22,7 +22,8 @@ var configOption = new Option<FileInfo>("--config", "-c")
 };
 var sinceOption = new Option<string>("--since", "-s")
 {
-    Description = "Look back this far: 30m, 24h, 7d (max ~30d), or an ISO date.",
+    Description = "Look back this far: 30m, 24h, 7d (max ~30d), an ISO date, or 'auto' " +
+                  "(in Azure Pipelines: continue from the last successful scan, so nothing is repeated or missed).",
     DefaultValueFactory = _ => "24h",
 };
 var dryRunOption = new Option<bool>("--dry-run") { Description = "Print results only; do not send notifications." };
@@ -48,18 +49,19 @@ scan.SetAction(async (parse, ct) =>
     try
     {
         var config = ConfigLoader.LoadFile(parse.GetValue(configOption)!.FullName);
-        var since = SinceParser.Parse(parse.GetValue(sinceOption)!, DateTimeOffset.UtcNow);
         var dryRun = parse.GetValue(dryRunOption);
 
         using var http = HttpClientFactory.Create();
+        var window = await ScanWindowResolver.ResolveAsync(
+            parse.GetValue(sinceOption)!, DateTimeOffset.UtcNow, http, Environment.GetEnvironmentVariable, ct);
         var notifiers = dryRun ? [] : registry.CreateAll(config.Notifiers, http);
         var source = new CveOrgSource(http, Log);
 
-        Log($"Scanning {source.Name} since {since:u} for: {string.Join(", ", config.Components)} " +
+        Log($"Scanning {source.Name} {window.Description} for: {string.Join(", ", config.Components)} " +
             $"(severity >= {config.Filters.MinimumSeverity}){(dryRun ? " [dry run]" : "")}");
 
         var result = await new CveScanner(source, notifiers, Log)
-            .RunAsync(config, since, dryRun, ct, includeUpdated: parse.GetValue(includeUpdatedOption));
+            .RunAsync(config, window.Since, dryRun, ct, includeUpdated: parse.GetValue(includeUpdatedOption), until: window.Until);
 
         var report = CveTextFormatter.FormatAll(result.Matches);
         Console.WriteLine();
@@ -75,8 +77,17 @@ scan.SetAction(async (parse, ct) =>
 
         // Inside Azure Pipelines: show each finding as a warning on the run summary.
         if (AzurePipelines.IsRunning)
+        {
             foreach (var line in AzurePipelines.LoggingCommands(result.Matches, result.NotifierFailures))
                 Console.WriteLine(line);
+
+            // Remember this window: the next "--since auto" run starts where this one ended.
+            if (window.AdvancesHistory && !dryRun && result.NotifierFailures.Count == 0)
+            {
+                Console.WriteLine(AzurePipelines.AddBuildTag(PipelineHistory.ScannedTag));
+                Log($"Marked this run as scanned up to {window.Until:u}.");
+            }
+        }
 
         if (result.NotifierFailures.Count > 0) return ExitCodes.NotifierFailed;
         return result.Matches.Count > 0 && parse.GetValue(failOnFindingsOption) ? ExitCodes.FindingsFound : ExitCodes.Ok;
@@ -88,7 +99,7 @@ scan.SetAction(async (parse, ct) =>
     }
     catch (HttpRequestException ex)
     {
-        Console.Error.WriteLine($"Could not reach the CVE source: {ex.Message}");
+        Console.Error.WriteLine($"Request failed: {ex.Message}");
         return ExitCodes.SourceError;
     }
 });

@@ -12,7 +12,7 @@ public class CveScannerTests
     private sealed class StubSource(params CveRecord[] cves) : ICveSource
     {
         public string Name => "stub";
-        public Task<IReadOnlyList<CveRecord>> GetChangedSinceAsync(DateTimeOffset since, bool includeUpdated, CancellationToken ct) =>
+        public Task<IReadOnlyList<CveRecord>> GetChangedSinceAsync(DateTimeOffset since, DateTimeOffset? until, bool includeUpdated, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<CveRecord>>(cves);
     }
 

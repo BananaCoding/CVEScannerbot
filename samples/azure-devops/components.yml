@@ -1,12 +1,18 @@
 # components.yml for the Azure DevOps pipeline sample (samples/azure-devops/pipeline.yml).
+# A plain name matches every version. Add the version you run to get only CVEs that affect it.
 components:
-  - "nginx"
-  - "Ruby On Rails"
-  - "PostgreSQL"
+  - name: nginx
+    version: 1.24.0          # example: replace with the version you run
+  - name: PostgreSQL
+    version: "16.2"          # quote versions like 16.10 so YAML keeps them as text
+  - name: Ruby On Rails
+    products: [rails]        # other names CVE records use for it (Rails CVEs list product "rails")
 
 filters:
   severity: "High"
   includeUnscored: false
+  includeUnverifiedVersions: true
+  includeOtherProducts: false
 
 notifiers:
   # Teams: webhook URL comes from the secret pipeline variable CVESCANNER_TEAMS_WEBHOOK.

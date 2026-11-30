@@ -21,10 +21,12 @@ public sealed class CveOrgSource(HttpClient httpClient, Action<string>? log = nu
 
     public string Name => "cve.org";
 
-    public async Task<IReadOnlyList<CveRecord>> GetChangedSinceAsync(DateTimeOffset since, bool includeUpdated, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<CveRecord>> GetChangedSinceAsync(DateTimeOffset since, DateTimeOffset? until, bool includeUpdated,
+        CancellationToken cancellationToken)
     {
-        var ids = await GetChangedIdsAsync(since, includeUpdated, cancellationToken);
-        log?.Invoke($"cve.org: {ids.Count} CVEs {(includeUpdated ? "published or updated" : "published")} since {since:u}.");
+        var ids = await GetChangedIdsAsync(since, until, includeUpdated, cancellationToken);
+        log?.Invoke($"cve.org: {ids.Count} CVEs {(includeUpdated ? "published or updated" : "published")} since {since:u}" +
+            (until is { } u ? $" until {u:u}." : "."));
 
         var results = new List<CveRecord>();
         var gate = new object();
@@ -40,13 +42,14 @@ public sealed class CveOrgSource(HttpClient httpClient, Action<string>? log = nu
         return results.OrderByDescending(r => r.Published).ToList();
     }
 
-    internal async Task<IReadOnlyList<string>> GetChangedIdsAsync(DateTimeOffset since, bool includeUpdated, CancellationToken ct)
+    internal async Task<IReadOnlyList<string>> GetChangedIdsAsync(DateTimeOffset since, DateTimeOffset? until, bool includeUpdated,
+        CancellationToken ct)
     {
         await using var stream = await httpClient.GetStreamAsync(DeltaLogUrl, ct);
         var entries = await JsonSerializer.DeserializeAsync<List<DeltaLogEntry>>(stream, JsonOptions, ct) ?? [];
 
         return entries
-            .Where(e => e.FetchTime >= since)
+            .Where(e => e.FetchTime >= since && (until is null || e.FetchTime < until))
             .SelectMany(e => includeUpdated ? e.New.Concat(e.Updated) : e.New)
             .Select(c => c.CveId)
             .Where(id => !string.IsNullOrWhiteSpace(id))

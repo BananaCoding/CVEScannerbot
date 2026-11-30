@@ -62,14 +62,20 @@ internal static class SampleConfig
 {
     public const string Yaml = """
         # CVEScanner configuration
+        # A plain name matches every version. Add the version you run to get only CVEs that affect it.
         components:
-          - "nginx"
-          - "Ruby On Rails"
-          - "PostgreSQL"
+          - name: nginx
+            version: 1.24.0          # example: replace with the version you run
+          - name: PostgreSQL
+            version: "16.2"          # quote versions like 16.10 so YAML keeps them as text
+          - name: Ruby On Rails
+            products: [rails]        # other names CVE records use for it (Rails CVEs list product "rails")
 
         filters:
           severity: "High"        # minimum: None | Low | Medium | High | Critical
           includeUnscored: false  # also report CVEs with no CVSS score yet
+          includeUnverifiedVersions: true  # keep CVEs whose record has no usable version data (marked "not verified")
+          includeOtherProducts: false      # hide CVEs about other products that only mention yours (e.g. pgjdbc for PostgreSQL)
 
         # Notifier plugins. Secrets are NEVER written here: each one names an environment variable.
         notifiers:

@@ -33,7 +33,7 @@ public class CveOrgSourceTests
     public async Task By_default_only_newly_published_cves_in_window()
     {
         var source = new CveOrgSource(Handler().CreateClient());
-        var ids = await source.GetChangedIdsAsync(Since, includeUpdated: false, CancellationToken.None);
+        var ids = await source.GetChangedIdsAsync(Since, null, includeUpdated: false, CancellationToken.None);
         Assert.Equal(["CVE-2026-11111"], ids);
     }
 
@@ -41,8 +41,17 @@ public class CveOrgSourceTests
     public async Task Include_updated_adds_changed_records_without_duplicates()
     {
         var source = new CveOrgSource(Handler().CreateClient());
-        var ids = await source.GetChangedIdsAsync(Since, includeUpdated: true, CancellationToken.None);
+        var ids = await source.GetChangedIdsAsync(Since, null, includeUpdated: true, CancellationToken.None);
         Assert.Equal(["CVE-2026-11111", "CVE-2026-22222", "CVE-2026-33333"], ids);
+    }
+
+    [Fact]
+    public async Task Until_excludes_entries_at_or_after_the_end_of_the_window()
+    {
+        var source = new CveOrgSource(Handler().CreateClient());
+        var ids = await source.GetChangedIdsAsync(Since, DateTimeOffset.Parse("2026-11-27T10:00:00Z"),
+            includeUpdated: true, CancellationToken.None);
+        Assert.Equal(["CVE-2026-11111"], ids);   // only the 11-26 entry; 11-27 belongs to the next run
     }
 
     [Fact]
@@ -52,7 +61,7 @@ public class CveOrgSourceTests
         var logs = new List<string>();
         var source = new CveOrgSource(handler.CreateClient(), logs.Add);
 
-        var records = await source.GetChangedSinceAsync(Since, includeUpdated: true, CancellationToken.None);
+        var records = await source.GetChangedSinceAsync(Since, null, includeUpdated: true, CancellationToken.None);
 
         Assert.Equal(["CVE-2026-22222", "CVE-2026-11111"], records.Select(r => r.Id)); // newest published first
         Assert.Contains(logs, l => l.Contains("skipped CVE-2026-33333"));

@@ -11,6 +11,9 @@
 #      CVESCANNER_TEAMS_WEBHOOK (only needed if the teams notifier is enabled).
 #   3. To create work items, give "<Project> Build Service (<Org>)" the
 #      "Edit work items in this node" permission on the target area path.
+#
+# No database or state file: with since = auto, each successful scan tags its run "cvescanner-scanned",
+# and the next run scans from that run's start time to its own. Missed days are caught up, nothing repeats.
 # ---------------------------------------------------------------------------------------------
 
 trigger: none   # don't run on commits
@@ -25,9 +28,9 @@ schedules:
 
 parameters:              # shown when you click "Run pipeline" manually
   - name: since
-    displayName: Look-back window (e.g. 24h, 7d)
+    displayName: Look-back window (auto = since the last successful scan; or e.g. 24h, 7d)
     type: string
-    default: 24h
+    default: auto
   - name: dryRun
     displayName: Dry run (print only, no notifications)
     type: boolean
@@ -103,7 +106,8 @@ steps:
       # Secret variables are NOT exposed to scripts automatically; map them explicitly.
       CVESCANNER_TEAMS_WEBHOOK: $(CVESCANNER_TEAMS_WEBHOOK)
       # The pipeline's own short-lived token: no personal PAT to store or rotate.
-      # Use with azuredevops notifier settings: patEnv: SYSTEM_ACCESSTOKEN, authScheme: Bearer
+      # Used by --since auto (reads this pipeline's run history) and by the azuredevops notifier
+      # (settings: patEnv: SYSTEM_ACCESSTOKEN, authScheme: Bearer).
       SYSTEM_ACCESSTOKEN: $(System.AccessToken)
 
   - publish: $(Build.ArtifactStagingDirectory)/cve-report.txt

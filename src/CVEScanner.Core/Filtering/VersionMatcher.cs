@@ -1,0 +1,157 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+using CVEScanner.Core.Models;
+
+namespace CVEScanner.Core.Filtering;
+
+/// <summary>
+/// Decides whether the version you run is affected, using the affected[] data in the CVE record
+/// (exact versions, "1.24.x" wildcards, and version..lessThan / lessThanOrEqual ranges).
+/// Versions compare by their numeric parts: 1.24 == 1.24.0 &lt; 1.24.10; suffixes like "-rc1" are ignored.
+/// </summary>
+public static partial class VersionMatcher
+{
+    /// <param name="productName">Matched against each entry's product field only (not the vendor), so e.g.
+    /// "PostgreSQL" does not pick up psqlODBC, a different product from the PostgreSQL vendor.</param>
+    public static VersionStatus Check(IReadOnlyCollection<AffectedProduct> affected, Regex productName, string installedVersion)
+    {
+        if (ParseVersion(installedVersion) is not { } installed)
+            return VersionStatus.Unverified;
+
+        var verdicts = affected
+            .Where(p => productName.IsMatch(p.Product))
+            .Select(p => CheckProduct(p, installed))
+            .ToList();
+
+        if (verdicts.Count == 0)   // matched only by the summary text or the vendor name
+            return affected.Count == 0 ? VersionStatus.Unverified : VersionStatus.OtherProduct;
+        if (verdicts.Contains(VersionStatus.Affected)) return VersionStatus.Affected;
+        return verdicts.All(v => v == VersionStatus.NotAffected) ? VersionStatus.NotAffected : VersionStatus.Unverified;
+    }
+
+    /// <summary>
+    /// The closest version above yours that fixes the CVE, e.g. "7.1.4 or later" for rails 7.1.3 when the record
+    /// says 7.1.0 ..&lt; 7.1.4 is affected. Taken from the end of the affected range your version is in, or from
+    /// an "unaffected" version above yours. Null when the record lists no fix.
+    /// </summary>
+    public static string? FindFix(IReadOnlyCollection<AffectedProduct> affected, Regex productName, string installedVersion)
+    {
+        if (ParseVersion(installedVersion) is not { } installed) return null;
+
+        var candidates = new List<(int[] Version, string Text, bool After)>();
+        foreach (var v in affected.Where(p => productName.IsMatch(p.Product)).SelectMany(p => p.Versions))
+        {
+            if (string.Equals(v.VersionType, "git", StringComparison.OrdinalIgnoreCase)) continue;
+            var status = v.Status.ToLowerInvariant();
+
+            if (status == "affected" && Contains(v, installed) == true)
+            {
+                // "lessThan 7.1.4": 7.1.4 is the fix. "lessThanOrEqual 7.1.3": the fix is something after 7.1.3.
+                if (v.LessThan?.Trim() is { } lt && lt != "*" && ParseVersion(lt) is { } fixedIn)
+                    candidates.Add((fixedIn, lt, false));
+                else if (v.LessThanOrEqual?.Trim() is { } le && le != "*" && ParseVersion(le) is { } lastBad)
+                    candidates.Add((lastBad, le, true));
+            }
+            else if (status == "unaffected" && ParseVersion(v.Version) is { } safe && Compare(safe, installed) > 0)
+            {
+                candidates.Add((safe, v.Version.Trim(), false));
+            }
+        }
+
+        if (candidates.Count == 0) return null;
+        var best = candidates.OrderBy(c => c.Version, Comparer<int[]>.Create(Compare)).First();
+        return best.After ? $"a version later than {best.Text}" : $"{best.Text} or later";
+    }
+
+    private static VersionStatus CheckProduct(AffectedProduct product, int[] installed)
+    {
+        bool affectedHit = false, unaffectedHit = false, usableData = false;
+
+        foreach (var v in product.Versions)
+        {
+            var status = v.Status.ToLowerInvariant();
+            if (status is not ("affected" or "unaffected")) continue;
+            if (string.Equals(v.VersionType, "git", StringComparison.OrdinalIgnoreCase)) continue;
+
+            var inRange = Contains(v, installed);
+            if (inRange is null) continue;   // unusable entry ("n/a", git commit, ...)
+            usableData = true;
+
+            if (inRange == true)
+            {
+                if (status == "affected") affectedHit = true;
+                else unaffectedHit = true;
+            }
+        }
+
+        // An explicit "unaffected" for your version wins (e.g. a fix backported into an affected range).
+        if (unaffectedHit) return VersionStatus.NotAffected;
+        if (affectedHit) return VersionStatus.Affected;
+        if (string.Equals(product.DefaultStatus, "affected", StringComparison.OrdinalIgnoreCase)) return VersionStatus.Affected;
+        return usableData ? VersionStatus.NotAffected : VersionStatus.Unverified;
+    }
+
+    /// <summary>True/false when the entry is usable; null when it can't be interpreted.</summary>
+    private static bool? Contains(AffectedVersion v, int[] installed)
+    {
+        var upper = v.LessThan ?? v.LessThanOrEqual;
+        if (upper is not null)
+        {
+            var from = IsOpenStart(v.Version) ? null : ParseVersion(v.Version);
+            if (from is null && !IsOpenStart(v.Version)) return null;
+            if (from is not null && Compare(installed, from) < 0) return false;
+
+            if (upper.Trim() == "*") return true;
+            if (ParseVersion(upper) is not { } to) return null;
+            var cmp = Compare(installed, to);
+            return v.LessThan is not null ? cmp < 0 : cmp <= 0;
+        }
+
+        var exact = v.Version.Trim();
+        if (WildcardPattern().Match(exact) is { Success: true } wildcard)
+            return ParseVersion(wildcard.Groups[1].Value) is { } prefix && StartsWith(installed, prefix);
+        return ParseVersion(exact) is { } version ? Compare(installed, version) == 0 : null;
+    }
+
+    private static bool IsOpenStart(string version) => version.Trim() is "0" or "*" or "";
+
+    /// <summary>
+    /// "v1.24.0-rc1" → [1, 24, 0]. Null when it isn't a plain dotted number (e.g. "n/a", a commit hash "3a5b...",
+    /// or "1.0.2k"), so unknown formats are reported as unverified instead of being compared wrongly.
+    /// </summary>
+    internal static int[]? ParseVersion(string? text)
+    {
+        if (text is null) return null;
+        var m = NumericPrefix().Match(text.Trim());
+        if (!m.Success) return null;
+        try
+        {
+            return m.Groups[1].Value.Split('.').Select(s => int.Parse(s, CultureInfo.InvariantCulture)).ToArray();
+        }
+        catch (OverflowException)
+        {
+            return null;
+        }
+    }
+
+    internal static int Compare(int[] a, int[] b)
+    {
+        for (var i = 0; i < Math.Max(a.Length, b.Length); i++)
+        {
+            var x = i < a.Length ? a[i] : 0;
+            var y = i < b.Length ? b[i] : 0;
+            if (x != y) return x.CompareTo(y);
+        }
+        return 0;
+    }
+
+    private static bool StartsWith(int[] version, int[] prefix) =>
+        version.Length >= prefix.Length && prefix.Select((p, i) => version[i] == p).All(x => x);
+
+    [GeneratedRegex(@"^[vV]?(\d+(?:\.\d+)*)(?=$|[-+_ ~(])")]
+    private static partial Regex NumericPrefix();
+
+    /// <summary>"1.24.x", "1.24.*", "1.24.X".</summary>
+    [GeneratedRegex(@"^[vV]?(\d+(?:\.\d+)*)\.[xX*]$")]
+    private static partial Regex WildcardPattern();
+}
