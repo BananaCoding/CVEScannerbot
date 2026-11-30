@@ -48,7 +48,10 @@ scan.SetAction(async (parse, ct) =>
 {
     try
     {
-        var config = ConfigLoader.LoadFile(parse.GetValue(configOption)!.FullName);
+        var configFile = parse.GetValue(configOption)!;
+        // Versions with versionFrom are read from the project's files next to components.yml.
+        var config = VersionDetector.Apply(ConfigLoader.LoadFile(configFile.FullName),
+            configFile.DirectoryName ?? Directory.GetCurrentDirectory(), Warn, Log);
         var dryRun = parse.GetValue(dryRunOption);
 
         using var http = HttpClientFactory.Create();
@@ -139,3 +142,9 @@ var root = new RootCommand("CVEScanner — watch cve.org for vulnerabilities in 
 return await root.Parse(args).InvokeAsync();
 
 static void Log(string message) => Console.Error.WriteLine($"[{DateTime.Now:HH:mm:ss}] {message}");
+
+static void Warn(string message)
+{
+    Log("WARNING: " + message);
+    if (AzurePipelines.IsRunning) Console.WriteLine(AzurePipelines.Warning(message));
+}

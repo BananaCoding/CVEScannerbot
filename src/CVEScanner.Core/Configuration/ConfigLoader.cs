@@ -33,7 +33,7 @@ public static class ConfigLoader
         var config = new ScannerConfig
         {
             Components = raw.Components.Select(ToComponent).OfType<ComponentConfig>()
-                .DistinctBy(c => (c.Name.ToUpperInvariant(), c.Version?.ToUpperInvariant()))
+                .DistinctBy(c => (c.Name.ToUpperInvariant(), c.Version?.ToUpperInvariant(), c.VersionFrom))
                 .ToList(),
             Filters = raw.Filters,
             Notifiers = raw.Notifiers,
@@ -64,7 +64,9 @@ public static class ConfigLoader
                 var version = fields.GetValueOrDefault("version");
                 if (version is { Length: > 0 } && Filtering.VersionMatcher.ParseVersion(version) is null)
                     throw new ConfigException($"components: version '{version}' of {n} is not a dotted number like 1.24.0.");
-                return new ComponentConfig(n, string.IsNullOrEmpty(version) ? null : version, products is { Count: > 0 } ? products : null);
+                return new ComponentConfig(n, string.IsNullOrEmpty(version) ? null : version, products is { Count: > 0 } ? products : null,
+                    VersionFrom: fields.GetValueOrDefault("versionFrom") is { Length: > 0 } from ? from : null,
+                    Package: fields.GetValueOrDefault("package") is { Length: > 0 } package ? package : null);
 
             case null:
                 return null;

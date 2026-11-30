@@ -75,6 +75,34 @@ Version Check: Ruby On Rails 7.1.3 is affected, upgrade Ruby On Rails to 7.1.4 o
 
 When the record lists no fix yet, it says `is affected (no fixed version listed yet, check the references)`. CVEScanner never changes your code: a developer upgrades and runs the tests (Dependabot or Renovate can open upgrade PRs if you want that automated).
 
+#### Versions read automatically from the project (`versionFrom`)
+
+Instead of typing versions, point each component at the project file that already has it. CVEScanner reads it on every scan, so when developers upgrade (e.g. `bundle update rails`), the next scan uses the new version. No database, nothing to keep in sync.
+
+```yaml
+components:
+  - name: Ruby On Rails
+    products: [rails]
+    versionFrom: Gemfile.lock        # "    rails (7.1.3)" under specs:
+  - name: nginx
+    versionFrom: Dockerfile          # "FROM nginx:1.24.0-alpine"
+  - name: PostgreSQL
+    package: postgres                # image/gem name, if different from name/products
+    versionFrom: docker-compose.yml  # "image: postgres:16.2"
+```
+
+| File | What is read | Name looked up |
+|---|---|---|
+| `Gemfile.lock` (any `*.lock` in that format) | the installed gem version | `package`, else the first of `products`, else `name` |
+| `Dockerfile` (`Dockerfile.*`, `*.dockerfile`) | `FROM` image tags | same |
+| `docker-compose.yml` / `compose.yaml` (any `.yml`/`.yaml`) | `image:` tags | same |
+
+- Paths are relative to `components.yml` and must stay inside that folder.
+- Several versions in one file (e.g. two `postgres` images) are all checked.
+- A typed `version:` wins over `versionFrom`.
+- If the file or the name is missing, or the image isn't pinned (`latest`, `${VARIABLE}`), CVEScanner prints a warning (a pipeline warning in Azure DevOps) and checks **every** version of that component, so nothing is missed silently.
+- Software that isn't in the project files (e.g. installed directly on a server) still needs a typed `version:`.
+
 Running two versions? List the component twice, once per version. The result shows as `Version Check:` in the text report, the Teams card and the work item.
 
 ### Output
