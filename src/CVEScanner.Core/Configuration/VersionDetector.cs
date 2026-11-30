@@ -9,13 +9,15 @@ namespace CVEScanner.Core.Configuration;
 /// <item>Gemfile.lock: the installed gem, e.g. "    rails (7.1.3)"</item>
 /// <item>Dockerfile: the base image tag, e.g. "FROM nginx:1.24.0-alpine"</item>
 /// <item>docker-compose.yml / compose.yaml: image tags, e.g. "image: postgres:16.2"</item>
+/// <item>.csproj / .props (or a folder of them): NuGet versions, e.g. &lt;PackageReference Include="Azure.Identity" Version="1.21.0" /&gt;,
+/// and with package "dotnet" the .NET version from &lt;TargetFramework&gt;</item>
 /// </list>
 /// When developers upgrade, these files change, so the next scan uses the new version automatically.
 /// If a version can't be found, the component is scanned for every version and a warning is reported.
 /// </summary>
 public static partial class VersionDetector
 {
-    /// <param name="baseDirectory">Folder that versionFrom paths are relative to (the components.yml folder).</param>
+    /// <param name="baseDirectory">Folder that versionFrom paths are relative to (the components.yml folder, or --project-dir).</param>
     /// <param name="warn">Receives a message for each version that could not be detected.</param>
     /// <param name="log">Receives a message for each detected version.</param>
     public static ScannerConfig Apply(ScannerConfig config, string baseDirectory, Action<string> warn, Action<string>? log = null)
@@ -51,26 +53,39 @@ public static partial class VersionDetector
     /// <summary>Distinct versions of <paramref name="package"/> found in the file, or a reason why none were found.</summary>
     internal static (IReadOnlyList<string> Versions, string? Problem) Detect(string baseDirectory, string relativePath, string package)
     {
-        var root = Path.GetFullPath(baseDirectory);
-        var path = Path.GetFullPath(Path.Combine(root, relativePath));
-        if (!path.StartsWith(root.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        var root = Path.GetFullPath(baseDirectory).TrimEnd(Path.DirectorySeparatorChar);
+        var path = Path.GetFullPath(Path.Combine(root, relativePath)).TrimEnd(Path.DirectorySeparatorChar);
+        var insideRoot = string.Equals(path, root, StringComparison.OrdinalIgnoreCase) ||
+                         path.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        if (!insideRoot)
             throw new ConfigException($"components: versionFrom '{relativePath}' must be inside the project folder {root}.");
 
-        if (!File.Exists(path))
-            return ([], $"versionFrom file '{relativePath}' not found.");
-
-        var name = Path.GetFileName(path);
-        var lines = File.ReadAllLines(path);
         IEnumerable<string> found;
-        if (name.EndsWith(".lock", StringComparison.OrdinalIgnoreCase))
-            found = GemVersions(lines, package);
-        else if (name.StartsWith("Dockerfile", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".dockerfile", StringComparison.OrdinalIgnoreCase))
-            found = ImageTags(lines.Select(l => DockerFrom().Match(l)), package);
-        else if (name.EndsWith(".yml", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase))
-            found = ImageTags(lines.Select(l => ComposeImage().Match(l)), package);
+        if (Directory.Exists(path))
+        {
+            // A folder: every .NET project/props file under it (e.g. a whole solution folder).
+            found = DotNetProjectFiles(path).SelectMany(f => DotNetVersions(f, package)).ToList();
+        }
+        else if (!File.Exists(path))
+        {
+            return ([], $"versionFrom '{relativePath}' not found.");
+        }
         else
-            throw new ConfigException(
-                $"components: versionFrom '{relativePath}' is not supported. Use Gemfile.lock, a Dockerfile or a docker-compose .yml file.");
+        {
+            var name = Path.GetFileName(path);
+            if (IsDotNetProjectFile(name))
+                found = DotNetVersions(path, package);
+            else if (name.EndsWith(".lock", StringComparison.OrdinalIgnoreCase))
+                found = GemVersions(File.ReadAllLines(path), package);
+            else if (name.StartsWith("Dockerfile", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".dockerfile", StringComparison.OrdinalIgnoreCase))
+                found = ImageTags(File.ReadAllLines(path).Select(l => DockerFrom().Match(l)), package);
+            else if (name.EndsWith(".yml", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase))
+                found = ImageTags(File.ReadAllLines(path).Select(l => ComposeImage().Match(l)), package);
+            else
+                throw new ConfigException(
+                    $"components: versionFrom '{relativePath}' is not supported. Use a .csproj/.props file or folder, " +
+                    "Gemfile.lock, a Dockerfile or a docker-compose .yml file.");
+        }
 
         var tags = found.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (tags.Count == 0)
@@ -78,10 +93,74 @@ public static partial class VersionDetector
 
         var bad = tags.FirstOrDefault(t => VersionMatcher.ParseVersion(t) is null);
         if (bad is not null)
-            return ([], $"'{package}' in {relativePath} has no pinned version ('{bad}'). Pin one, e.g. {package}:1.2.3.");
+            return ([], $"'{package}' in {relativePath} has no fixed version number ('{bad}'), e.g. 'latest', " +
+                        "a ${VARIABLE}, a $(MSBuildProperty) or a version range.");
 
         return (tags, null);
     }
+
+    /// <summary>Package name that reads the .NET version from &lt;TargetFramework&gt; ("net10.0" → "10.0").</summary>
+    public const string DotNetRuntimePackage = "dotnet";
+
+    private static readonly string[] DotNetProjectExtensions = [".csproj", ".fsproj", ".vbproj", ".props", ".targets"];
+    private static readonly string[] SkippedFolders = ["bin", "obj", ".git", "node_modules", ".vs"];
+
+    private static bool IsDotNetProjectFile(string fileName) =>
+        DotNetProjectExtensions.Any(ext => fileName.EndsWith(ext, StringComparison.OrdinalIgnoreCase));
+
+    private static IEnumerable<string> DotNetProjectFiles(string folder)
+    {
+        foreach (var file in Directory.EnumerateFiles(folder).Where(f => IsDotNetProjectFile(Path.GetFileName(f))))
+            yield return file;
+        foreach (var sub in Directory.EnumerateDirectories(folder)
+                     .Where(d => !SkippedFolders.Contains(Path.GetFileName(d), StringComparer.OrdinalIgnoreCase)))
+        foreach (var file in DotNetProjectFiles(sub))
+            yield return file;
+    }
+
+    /// <summary>
+    /// NuGet versions from &lt;PackageReference Include="X" Version="1.2.3" /&gt; (or Update=, or a &lt;Version&gt; child),
+    /// and central package management &lt;PackageVersion Include="X" Version="1.2.3" /&gt; in Directory.Packages.props.
+    /// With package "dotnet": the .NET version from &lt;TargetFramework(s)&gt;, e.g. net10.0 → 10.0.
+    /// </summary>
+    private static IEnumerable<string> DotNetVersions(string file, string package)
+    {
+        System.Xml.Linq.XDocument doc;
+        try
+        {
+            doc = System.Xml.Linq.XDocument.Load(file);
+        }
+        catch (System.Xml.XmlException ex)
+        {
+            throw new ConfigException($"components: versionFrom file '{file}' is not valid XML: {ex.Message}", ex);
+        }
+
+        var elements = doc.Descendants().ToList();
+
+        if (string.Equals(package, DotNetRuntimePackage, StringComparison.OrdinalIgnoreCase))
+        {
+            return elements
+                .Where(e => e.Name.LocalName is "TargetFramework" or "TargetFrameworks")
+                .SelectMany(e => e.Value.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                .Select(tfm => TargetFrameworkVersion().Match(tfm))
+                .Where(m => m.Success)
+                .Select(m => m.Groups[1].Value)
+                .ToList();
+        }
+
+        return elements
+            .Where(e => e.Name.LocalName is "PackageReference" or "PackageVersion")
+            .Where(e => string.Equals((string?)e.Attribute("Include") ?? (string?)e.Attribute("Update"), package,
+                StringComparison.OrdinalIgnoreCase))
+            .Select(e => ((string?)e.Attribute("Version") ?? e.Elements().FirstOrDefault(c => c.Name.LocalName == "Version")?.Value)?.Trim())
+            .OfType<string>()
+            .Where(v => v.Length > 0)
+            .ToList();
+    }
+
+    /// <summary>"net10.0", "net8.0-windows" → 10.0 / 8.0. Not "netstandard2.0" or "net48" (.NET Framework).</summary>
+    [GeneratedRegex(@"^net(\d{1,2}\.\d+)(?:-.*)?$", RegexOptions.IgnoreCase)]
+    private static partial Regex TargetFrameworkVersion();
 
     /// <summary>Gemfile.lock lists installed gems as exactly 4 spaces + "name (version)" under "specs:".</summary>
     private static IEnumerable<string> GemVersions(IEnumerable<string> lines, string gem) =>

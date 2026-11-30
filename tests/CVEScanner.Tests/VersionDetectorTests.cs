@@ -139,6 +139,106 @@ public sealed class VersionDetectorTests : IDisposable
         Assert.Throws<ConfigException>(() => Apply("components: [ { name: nginx, versionFrom: versions.txt } ]"));
     }
 
+    // ---- .NET -------------------------------------------------------------
+
+    private const string ApiCsproj = """
+        <Project Sdk="Microsoft.NET.Sdk">
+          <PropertyGroup>
+            <TargetFramework>net10.0</TargetFramework>
+          </PropertyGroup>
+          <ItemGroup>
+            <PackageReference Include="Azure.Identity" Version="1.21.0" />
+            <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.9">
+              <PrivateAssets>all</PrivateAssets>
+            </PackageReference>
+            <PackageReference Include="Newtonsoft.Json">
+              <Version>13.0.3</Version>
+            </PackageReference>
+          </ItemGroup>
+        </Project>
+        """;
+
+    private void WriteProject(string relativePath, string content)
+    {
+        var full = Path.Combine(_dir, relativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        File.WriteAllText(full, content);
+    }
+
+    [Fact]
+    public void Reads_nuget_versions_from_csproj()
+    {
+        WriteProject("Api/Api.csproj", ApiCsproj);
+
+        var components = Apply("""
+            components:
+              - { name: Azure Identity, package: Azure.Identity, versionFrom: Api/Api.csproj }
+              - { name: Newtonsoft.Json, versionFrom: Api/Api.csproj }
+            """);
+
+        Assert.Equal(["1.21.0", "13.0.3"], components.Select(c => c.Version));   // attribute and <Version> child
+        Assert.Empty(_warnings);
+    }
+
+    [Fact]
+    public void Reads_dotnet_version_from_target_framework()
+    {
+        WriteProject("Api/Api.csproj", ApiCsproj);
+        WriteProject("Legacy/Legacy.csproj",
+            "<Project><PropertyGroup><TargetFrameworks>net8.0;netstandard2.0;net48</TargetFrameworks></PropertyGroup></Project>");
+
+        var dotnet = Apply("components: [ { name: .NET, package: dotnet, versionFrom: . } ]");
+
+        // net10.0 and net8.0; netstandard2.0 and net48 (.NET Framework) are not ".NET" versions.
+        Assert.Equal(["10.0", "8.0"], dotnet.Select(c => c.Version).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void Folder_reads_every_project_and_central_package_versions_but_skips_bin_obj()
+    {
+        WriteProject("src/Api/Api.csproj", ApiCsproj);
+        WriteProject("src/Data/Data.csproj",
+            """<Project><ItemGroup><PackageReference Include="azure.identity" Version="1.21.0" /></ItemGroup></Project>""");
+        WriteProject("Directory.Packages.props",
+            """<Project><ItemGroup><PackageVersion Include="Azure.Identity" Version="1.20.0" /></ItemGroup></Project>""");
+        WriteProject("src/Api/obj/project.assets.props",
+            """<Project><ItemGroup><PackageReference Include="Azure.Identity" Version="0.0.1" /></ItemGroup></Project>""");
+
+        var identity = Apply("components: [ { name: Azure Identity, package: Azure.Identity, versionFrom: . } ]");
+
+        Assert.Equal(["1.20.0", "1.21.0"], identity.Select(c => c.Version).Order(StringComparer.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("$(AzureSdkVersion)")]
+    [InlineData("[1.0,2.0)")]
+    public void Msbuild_property_or_range_warns_and_scans_all_versions(string version)
+    {
+        WriteProject("Api.csproj", $"""<Project><ItemGroup><PackageReference Include="Azure.Identity" Version="{version}" /></ItemGroup></Project>""");
+
+        var identity = Assert.Single(Apply("components: [ { name: Azure Identity, package: Azure.Identity, versionFrom: Api.csproj } ]"));
+
+        Assert.Null(identity.Version);
+        Assert.Contains(version, Assert.Single(_warnings));
+    }
+
+    [Fact]
+    public void Base_directory_can_hold_several_repos()
+    {
+        // --project-dir pointing at the folder where a pipeline checked out several repos.
+        WriteProject("RepoA/services/Api.csproj", ApiCsproj);
+        WriteProject("RepoB/Worker.csproj",
+            """<Project><ItemGroup><PackageReference Include="Azure.Identity" Version="1.13.2" /></ItemGroup></Project>""");
+
+        var identity = Apply("""
+            components:
+              - { name: Azure Identity, package: Azure.Identity, versionFrom: RepoA }
+              - { name: Azure Identity, package: Azure.Identity, versionFrom: RepoB }
+            """);
+
+        Assert.Equal(["1.21.0", "1.13.2"], identity.Select(c => c.Version));
+    }
+
     [Fact]
     public void Upgrade_in_the_file_is_picked_up_on_the_next_scan()
     {
