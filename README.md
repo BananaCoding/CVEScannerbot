@@ -6,6 +6,8 @@ Inspired by [CVE-Notifier](https://github.com/agent3137/CVE-Notifier).
 
 ## Install
 
+Requires the [.NET 11 SDK or runtime](https://dotnet.microsoft.com/download/dotnet/11.0).
+
 ```bash
 dotnet tool install -g CVEScanner
 ```

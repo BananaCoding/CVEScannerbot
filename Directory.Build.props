@@ -1,7 +1,7 @@
 <Project>
-  <!-- Shared settings for every project. Switch to net11.0 here once the .NET 11 SDK is installed. -->
+  <!-- Shared settings for every project. SDK version is pinned in global.json. -->
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
