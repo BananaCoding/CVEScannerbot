@@ -64,7 +64,7 @@ steps:
     displayName: Install .NET SDK
     inputs:
       packageType: sdk
-      version: 10.0.x              # bump to 11.0.x when CVEScanner targets .NET 11
+      version: 11.0.x              # CVEScanner targets .NET 11
 
   - ${{ if eq(parameters.toolSource, 'nuget') }}:
       - bash: |
