@@ -115,6 +115,8 @@ NuGet only lists the packages a project references directly; for transitive pack
 
 - Paths are relative to `components.yml` (or to `--project-dir`) and must stay inside that folder. A pipeline that checks out several repos can pass `--project-dir $(Build.SourcesDirectory)` and use paths like `RepoA/services/...`, so one `components.yml` covers them all.
 - Several versions in one file (e.g. two `postgres` images) are all checked.
+- Dockerfile `ARG NAME=value` defaults are filled in, so `ARG RUBY_VERSION=4.0.10` + `FROM ruby:$RUBY_VERSION-slim` reads as `4.0.10`.
+- Native gems listed once per platform in `Gemfile.lock` (`nokogiri (1.19.7-x86_64-linux-gnu)`, ...) count as one version.
 - A typed `version:` wins over `versionFrom`.
 - If the file or the name is missing, or the image isn't pinned (`latest`, `${VARIABLE}`), CVEScanner prints a warning (a pipeline warning in Azure DevOps) and checks **every** version of that component, so nothing is missed silently.
 - Software that isn't in the project files (e.g. installed directly on a server) still needs a typed `version:`.

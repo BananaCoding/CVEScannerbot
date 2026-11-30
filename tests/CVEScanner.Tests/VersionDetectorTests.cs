@@ -51,7 +51,49 @@ public sealed class VersionDetectorTests : IDisposable
     {
         WriteFile("Gemfile.lock", GemfileLock);
         var nokogiri = Assert.Single(Apply("components: [ { name: Nokogiri, package: nokogiri, versionFrom: Gemfile.lock } ]"));
-        Assert.Equal("1.16.2-x86_64-linux", nokogiri.Version);
+        Assert.Equal("1.16.2", nokogiri.Version);   // platform suffix dropped
+    }
+
+    [Fact]
+    public void Native_gem_listed_per_platform_counts_as_one_version()
+    {
+        WriteFile("Gemfile.lock", """
+            GEM
+              specs:
+                nokogiri (1.19.7-aarch64-linux-gnu)
+                  racc (~> 1.4)
+                nokogiri (1.19.7-arm64-darwin)
+                  racc (~> 1.4)
+                nokogiri (1.19.7-x86_64-linux-gnu)
+                  racc (~> 1.4)
+            """);
+
+        var nokogiri = Assert.Single(Apply("components: [ { name: nokogiri, versionFrom: Gemfile.lock } ]"));
+        Assert.Equal("1.19.7", nokogiri.Version);
+    }
+
+    [Fact]
+    public void Dockerfile_arg_defaults_are_filled_in()
+    {
+        // The Rails 8 default Dockerfile.
+        WriteFile("Dockerfile", """
+            # syntax=docker/dockerfile:1
+            ARG RUBY_VERSION=4.0.10
+            FROM docker.io/library/ruby:$RUBY_VERSION-slim AS base
+            ARG NODE_VERSION
+            FROM node:${NODE_VERSION} AS assets
+            FROM base AS build
+            """);
+
+        var components = Apply("""
+            components:
+              - { name: Ruby, package: ruby, versionFrom: Dockerfile }
+              - { name: Node.js, package: node, versionFrom: Dockerfile }
+            """);
+
+        Assert.Equal("4.0.10-slim", components[0].Version);
+        Assert.Null(components[1].Version);                        // ARG without a default: not pinned
+        Assert.Contains("${NODE_VERSION}", Assert.Single(_warnings));
     }
 
     [Fact]

@@ -78,7 +78,7 @@ public static partial class VersionDetector
             else if (name.EndsWith(".lock", StringComparison.OrdinalIgnoreCase))
                 found = GemVersions(File.ReadAllLines(path), package);
             else if (name.StartsWith("Dockerfile", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".dockerfile", StringComparison.OrdinalIgnoreCase))
-                found = ImageTags(File.ReadAllLines(path).Select(l => DockerFrom().Match(l)), package);
+                found = ImageTags(SubstituteDockerArgs(File.ReadAllLines(path)).Select(l => DockerFrom().Match(l)), package);
             else if (name.EndsWith(".yml", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase))
                 found = ImageTags(File.ReadAllLines(path).Select(l => ComposeImage().Match(l)), package);
             else
@@ -163,10 +163,46 @@ public static partial class VersionDetector
     private static partial Regex TargetFrameworkVersion();
 
     /// <summary>Gemfile.lock lists installed gems as exactly 4 spaces + "name (version)" under "specs:".</summary>
+    /// <remarks>
+    /// Native gems are listed once per platform ("nokogiri (1.19.7-x86_64-linux-gnu)", "... -arm64-darwin");
+    /// the platform suffix is dropped so they count as one version. RubyGems versions never contain "-".
+    /// </remarks>
     private static IEnumerable<string> GemVersions(IEnumerable<string> lines, string gem) =>
         lines.Select(l => GemSpec().Match(l))
              .Where(m => m.Success && string.Equals(m.Groups[1].Value, gem, StringComparison.OrdinalIgnoreCase))
-             .Select(m => m.Groups[2].Value.Trim());
+             .Select(m => m.Groups[2].Value.Trim().Split('-')[0]);
+
+    /// <summary>
+    /// Fills in $NAME / ${NAME} from the Dockerfile's own "ARG NAME=default" lines, so
+    /// "ARG RUBY_VERSION=4.0.10" + "FROM ruby:$RUBY_VERSION-slim" reads as ruby:4.0.10-slim.
+    /// An ARG without a default stays as it is (and is then reported as not pinned).
+    /// </summary>
+    private static IEnumerable<string> SubstituteDockerArgs(IEnumerable<string> lines)
+    {
+        var args = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var line in lines)
+        {
+            var arg = DockerArg().Match(line);
+            if (arg.Success)
+            {
+                args[arg.Groups[1].Value] = arg.Groups[2].Value.Trim().Trim('"', '\'');
+                yield return line;
+                continue;
+            }
+
+            yield return DockerVariable().Replace(line, v =>
+            {
+                var name = v.Groups[1].Success ? v.Groups[1].Value : v.Groups[2].Value;
+                return args.TryGetValue(name, out var value) ? value : v.Value;
+            });
+        }
+    }
+
+    [GeneratedRegex(@"^\s*ARG\s+([A-Za-z_][A-Za-z0-9_]*)=(\S+)", RegexOptions.IgnoreCase)]
+    private static partial Regex DockerArg();
+
+    [GeneratedRegex(@"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")]
+    private static partial Regex DockerVariable();
 
     /// <summary>"docker.io/library/nginx:1.24.0-alpine@sha256:..." → "1.24.0-alpine" when the image name is "nginx".</summary>
     private static IEnumerable<string> ImageTags(IEnumerable<Match> matches, string image)
