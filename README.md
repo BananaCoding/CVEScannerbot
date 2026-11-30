@@ -96,8 +96,24 @@ components:
 | `Gemfile.lock` (any `*.lock` in that format) | the installed gem version | `package`, else the first of `products`, else `name` |
 | `Dockerfile` (`Dockerfile.*`, `*.dockerfile`) | `FROM` image tags | same |
 | `docker-compose.yml` / `compose.yaml` (any `.yml`/`.yaml`) | `image:` tags | same |
+| `.csproj` / `.props` (incl. `Directory.Packages.props`), or **a folder** of them | NuGet `PackageReference` / `PackageVersion` versions | same (e.g. `package: Azure.Identity`) |
+| same, with `package: dotnet` | the .NET version from `<TargetFramework>` (`net10.0` → `10.0`) | |
 
-- Paths are relative to `components.yml` and must stay inside that folder.
+.NET example (a whole solution folder; `bin`/`obj` are skipped):
+
+```yaml
+components:
+  - name: .NET
+    package: dotnet
+    versionFrom: services/PriceCalculation
+  - name: Azure Identity
+    package: Azure.Identity
+    versionFrom: services/PriceCalculation
+```
+
+NuGet only lists the packages a project references directly; for transitive packages also run `dotnet list package --vulnerable --include-transitive`.
+
+- Paths are relative to `components.yml` (or to `--project-dir`) and must stay inside that folder. A pipeline that checks out several repos can pass `--project-dir $(Build.SourcesDirectory)` and use paths like `RepoA/services/...`, so one `components.yml` covers them all.
 - Several versions in one file (e.g. two `postgres` images) are all checked.
 - A typed `version:` wins over `versionFrom`.
 - If the file or the name is missing, or the image isn't pinned (`latest`, `${VARIABLE}`), CVEScanner prints a warning (a pipeline warning in Azure DevOps) and checks **every** version of that component, so nothing is missed silently.

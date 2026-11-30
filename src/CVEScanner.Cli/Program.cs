@@ -35,6 +35,11 @@ var failOnFindingsOption = new Option<bool>("--fail-on-findings")
 {
     Description = "Exit with code 1 when matching CVEs are found (useful in CI pipelines).",
 };
+var projectDirOption = new Option<DirectoryInfo?>("--project-dir")
+{
+    Description = "Folder that versionFrom paths are relative to (default: the folder of components.yml). " +
+                  "In a pipeline that checks out several repos, use the folder that contains them all.",
+};
 var outputOption = new Option<FileInfo?>("--output", "-o")
 {
     Description = "Also write the report to this file (e.g. to publish as a pipeline artifact).",
@@ -42,7 +47,7 @@ var outputOption = new Option<FileInfo?>("--output", "-o")
 
 var scan = new Command("scan", "Fetch recent CVEs from cve.org, filter by components.yml, and notify.")
 {
-    configOption, sinceOption, dryRunOption, includeUpdatedOption, failOnFindingsOption, outputOption,
+    configOption, sinceOption, dryRunOption, includeUpdatedOption, failOnFindingsOption, outputOption, projectDirOption,
 };
 scan.SetAction(async (parse, ct) =>
 {
@@ -51,7 +56,7 @@ scan.SetAction(async (parse, ct) =>
         var configFile = parse.GetValue(configOption)!;
         // Versions with versionFrom are read from the project's files next to components.yml.
         var config = VersionDetector.Apply(ConfigLoader.LoadFile(configFile.FullName),
-            configFile.DirectoryName ?? Directory.GetCurrentDirectory(), Warn, Log);
+            parse.GetValue(projectDirOption)?.FullName ?? configFile.DirectoryName ?? Directory.GetCurrentDirectory(), Warn, Log);
         var dryRun = parse.GetValue(dryRunOption);
 
         using var http = HttpClientFactory.Create();

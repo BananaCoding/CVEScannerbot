@@ -11,7 +11,7 @@ namespace CVEScanner.Core.Filtering;
 /// </summary>
 public static partial class VersionMatcher
 {
-    /// <param name="productName">Matched against each entry's product field only (not the vendor), so e.g.
+    /// <param name="productName">Matched against the start of each entry's product field (not the vendor), so e.g.
     /// "PostgreSQL" does not pick up psqlODBC, a different product from the PostgreSQL vendor.</param>
     public static VersionStatus Check(IReadOnlyCollection<AffectedProduct> affected, Regex productName, string installedVersion)
     {
@@ -19,7 +19,7 @@ public static partial class VersionMatcher
             return VersionStatus.Unverified;
 
         var verdicts = affected
-            .Where(p => productName.IsMatch(p.Product))
+            .Where(p => IsProduct(p, productName))
             .Select(p => CheckProduct(p, installed))
             .ToList();
 
@@ -39,7 +39,7 @@ public static partial class VersionMatcher
         if (ParseVersion(installedVersion) is not { } installed) return null;
 
         var candidates = new List<(int[] Version, string Text, bool After)>();
-        foreach (var v in affected.Where(p => productName.IsMatch(p.Product)).SelectMany(p => p.Versions))
+        foreach (var v in affected.Where(p => IsProduct(p, productName)).SelectMany(p => p.Versions))
         {
             if (string.Equals(v.VersionType, "git", StringComparison.OrdinalIgnoreCase)) continue;
             var status = v.Status.ToLowerInvariant();
@@ -61,6 +61,19 @@ public static partial class VersionMatcher
         if (candidates.Count == 0) return null;
         var best = candidates.OrderBy(c => c.Version, Comparer<int[]>.Create(Compare)).First();
         return best.After ? $"a version later than {best.Text}" : $"{best.Text} or later";
+    }
+
+    /// <summary>
+    /// The product field must START with one of the component's names (after an optional vendor prefix):
+    /// ".NET 10.0 installed on Linux" and "Microsoft .NET 10.0" are .NET, but "Telerik UI for .NET MAUI" is not.
+    /// </summary>
+    internal static bool IsProduct(AffectedProduct product, Regex productName)
+    {
+        var name = product.Product.Trim();
+        if (product.Vendor.Length > 0 && name.StartsWith(product.Vendor + " ", StringComparison.OrdinalIgnoreCase))
+            name = name[(product.Vendor.Length + 1)..];
+        var match = productName.Match(name);
+        return match.Success && match.Index == 0;
     }
 
     private static VersionStatus CheckProduct(AffectedProduct product, int[] installed)
