@@ -254,6 +254,83 @@ public class VersionCheckTests
         Assert.Contains("the CVE lists pgjdbc pgjdbc, not PostgreSQL", CveTextFormatter.Format(shown[0]));
     }
 
+    // ---- GitHub (GHSA) range strings, exact product, pre-releases -----------
+
+    private static readonly Regex RailsGem = new(@"(?<![\w-])rails(?![\w-])", RegexOptions.IgnoreCase);
+
+    // Real case CVE-2026-126186 (Active Storage): "version": ">= 8.1, < 8.1.4.1" and "< 8.0.5.2".
+    private static readonly AffectedProduct RailsGhsa = new("rails", "rails", null,
+    [
+        new AffectedVersion(">= 8.1, < 8.1.4.1", "affected"),
+        new AffectedVersion("< 8.0.5.2", "affected"),
+    ]);
+
+    [Theory]
+    [InlineData("8.1.4.1", VersionStatus.NotAffected)]   // the fixed version
+    [InlineData("8.1.3", VersionStatus.Affected)]
+    [InlineData("8.0.5.1", VersionStatus.Affected)]
+    [InlineData("8.0.5.2", VersionStatus.NotAffected)]
+    public void Github_range_strings(string installed, VersionStatus expected)
+    {
+        Assert.Equal(expected, VersionMatcher.Check([RailsGhsa], RailsGem, installed));
+    }
+
+    [Theory]
+    [InlineData("8.1.3", "8.1.4.1 or later")]
+    [InlineData("8.0.1", "8.0.5.2 or later")]
+    public void Github_range_fix_is_the_upper_bound(string installed, string expected)
+    {
+        Assert.Equal(expected, VersionMatcher.FindFix([RailsGhsa], RailsGem, installed));
+    }
+
+    [Fact]
+    public void Github_ranges_for_rack_real_case()
+    {
+        // CVE-2026-125111: fixed in 2.2.25, 3.1.23 and 3.2.8; DutyPlanner runs 3.2.9.
+        var rack = new AffectedProduct("rack", "rack", null,
+        [
+            new AffectedVersion("< 2.2.25", "affected"),
+            new AffectedVersion(">= 3.0, < 3.1.23", "affected"),
+            new AffectedVersion(">= 3.2, < 3.2.8", "affected"),
+        ]);
+        var rackName = new Regex(@"(?<![\w-])rack(?![\w-])", RegexOptions.IgnoreCase);
+
+        Assert.Equal(VersionStatus.NotAffected, VersionMatcher.Check([rack], rackName, "3.2.9"));
+        Assert.Equal(VersionStatus.Affected, VersionMatcher.Check([rack], rackName, "3.1.5"));
+        Assert.Equal("3.1.23 or later", VersionMatcher.FindFix([rack], rackName, "3.1.5"));
+    }
+
+    [Fact]
+    public void Exact_product_ignores_products_that_only_start_with_the_name()
+    {
+        // CVE-2026-135141 is about MongoDB's "Ruby Driver" (Mongoid), not the Ruby language.
+        var driver = new AffectedProduct("MongoDB", "Ruby Driver", null,
+            [new AffectedVersion("4.0.0", "affected", LessThan: "9.1.3", VersionType: "semver")]);
+        var ruby = new AffectedProduct("ruby-lang", "Ruby", null,
+            [new AffectedVersion("4.0.0", "affected", LessThan: "4.0.11")]);
+        var rubyName = new Regex(@"(?<![\w-])Ruby(?![\w-])", RegexOptions.IgnoreCase);
+
+        Assert.Equal(VersionStatus.Affected, VersionMatcher.Check([driver], rubyName, "4.0.10"));                  // without the option
+        Assert.Equal(VersionStatus.OtherProduct, VersionMatcher.Check([driver], rubyName, "4.0.10", exactProduct: true));
+        Assert.Equal(VersionStatus.Affected, VersionMatcher.Check([ruby], rubyName, "4.0.10", exactProduct: true));
+        Assert.True(VersionMatcher.IsProduct(new AffectedProduct("", "Ruby 4.0", null, []), rubyName, exact: true));
+    }
+
+    [Fact]
+    public void Exact_product_option_is_read_from_config()
+    {
+        var config = ConfigLoader.Parse("components: [ { name: Ruby, version: 4.0.10, exactProduct: true } ]");
+        Assert.True(Assert.Single(config.Components).ExactProduct);
+    }
+
+    [Theory]
+    [InlineData("4.0.0.beta23", new[] { 4, 0, 0 })]   // ActiveAdmin pre-release
+    [InlineData("8.1.0.rc1", new[] { 8, 1, 0 })]
+    public void Ruby_style_pre_releases_parse(string text, int[] expected)
+    {
+        Assert.Equal(expected, VersionMatcher.ParseVersion(text));
+    }
+
     // ---- upgrade advice ---------------------------------------------------
 
     private static readonly Regex Rails = new(@"(?<![\w-])rails(?![\w-])", RegexOptions.IgnoreCase);

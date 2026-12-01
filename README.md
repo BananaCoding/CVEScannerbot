@@ -115,9 +115,15 @@ NuGet only lists the packages a project references directly; for transitive pack
 
 - Paths are relative to `components.yml` (or to `--project-dir`) and must stay inside that folder. A pipeline that checks out several repos can pass `--project-dir $(Build.SourcesDirectory)` and use paths like `RepoA/services/...`, so one `components.yml` covers them all.
 - Several versions in one file (e.g. two `postgres` images) are all checked.
+- Dockerfile `ARG NAME=value` defaults are filled in, so `ARG RUBY_VERSION=4.0.10` + `FROM ruby:$RUBY_VERSION-slim` reads as `4.0.10`.
+- Native gems listed once per platform in `Gemfile.lock` (`nokogiri (1.19.7-x86_64-linux-gnu)`, ...) count as one version.
 - A typed `version:` wins over `versionFrom`.
 - If the file or the name is missing, or the image isn't pinned (`latest`, `${VARIABLE}`), CVEScanner prints a warning (a pipeline warning in Azure DevOps) and checks **every** version of that component, so nothing is missed silently.
 - Software that isn't in the project files (e.g. installed directly on a server) still needs a typed `version:`.
+
+Version data is read in both forms CVE records use: CVE JSON ranges (`version` + `lessThan`) and GitHub advisory strings (`">= 8.1, < 8.1.4.1"`). Ruby-style pre-releases (`4.0.0.beta23`) compare as their numeric part.
+
+A product name must **start with** the component name (`Microsoft .NET 10.0` is .NET; `Telerik UI for .NET MAUI` is not). Where that is still too loose, set `exactProduct: true`: e.g. for `Ruby`, so MongoDB's "Ruby Driver" is not taken for the Ruby language.
 
 Running two versions? List the component twice, once per version. The result shows as `Version Check:` in the text report, the Teams card and the work item.
 

@@ -42,7 +42,7 @@ public sealed class CveFilter
 
             var status = component.Version is null
                 ? VersionStatus.NotChecked
-                : VersionMatcher.Check(cve.Affected, pattern, component.Version);
+                : VersionMatcher.Check(cve.Affected, pattern, component.Version, component.ExactProduct);
 
             var keep = status switch
             {
@@ -53,7 +53,7 @@ public sealed class CveFilter
             };
             if (!keep) continue;
 
-            var fix = status == VersionStatus.Affected ? VersionMatcher.FindFix(cve.Affected, pattern, component.Version!) : null;
+            var fix = status == VersionStatus.Affected ? VersionMatcher.FindFix(cve.Affected, pattern, component.Version!, component.ExactProduct) : null;
             matches.Add(new ComponentMatch(component.Name, component.Version, status, fix));
         }
 

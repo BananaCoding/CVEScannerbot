@@ -66,7 +66,8 @@ public static class ConfigLoader
                     throw new ConfigException($"components: version '{version}' of {n} is not a dotted number like 1.24.0.");
                 return new ComponentConfig(n, string.IsNullOrEmpty(version) ? null : version, products is { Count: > 0 } ? products : null,
                     VersionFrom: fields.GetValueOrDefault("versionFrom") is { Length: > 0 } from ? from : null,
-                    Package: fields.GetValueOrDefault("package") is { Length: > 0 } package ? package : null);
+                    Package: fields.GetValueOrDefault("package") is { Length: > 0 } package ? package : null,
+                    ExactProduct: bool.TryParse(fields.GetValueOrDefault("exactProduct"), out var exact) && exact);
 
             case null:
                 return null;
