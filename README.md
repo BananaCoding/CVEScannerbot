@@ -242,4 +242,9 @@ dotnet run --project src/CVEScanner.Cli -- scan --dry-run
 
 ### Releasing to NuGet
 
-Push a tag `vX.Y.Z`. The `release` workflow builds, tests, packs and pushes to nuget.org using the `NUGET_API_KEY` repository secret.
+Push a tag `vX.Y.Z`. The `release` workflow builds, tests, packs and pushes to nuget.org with **NuGet Trusted Publishing**: no long-lived API key is stored anywhere.
+
+One-time setup:
+
+1. nuget.org → your profile → **Trusted Publishing** → Create: Repository Owner `BananaCoding`, Repository `CVEScannerbot`, Workflow File `release.yml`, Environment `nuget`.
+2. GitHub → Settings → Secrets and variables → Actions → secret `NUGET_USER` = the nuget.org profile name (not the email) of the policy owner.
