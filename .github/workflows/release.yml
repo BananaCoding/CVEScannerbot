@@ -4,13 +4,17 @@ on:
   push:
     tags: ['v*.*.*']
 
+# NuGet Trusted Publishing: no long-lived API key. GitHub gives this job an OIDC token, and NuGet/login
+# swaps it for a short-lived nuget.org key. The nuget.org trusted publishing policy must match exactly:
+# owner BananaCoding, repository CVEScannerbot, workflow file release.yml, environment nuget.
 permissions:
   contents: read
+  id-token: write   # needed for the OIDC token
 
 jobs:
   publish:
     runs-on: ubuntu-latest
-    environment: nuget   # optional: protect with required reviewers in repo settings
+    environment: nuget   # must match the policy; can be protected with required reviewers in repo settings
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -20,7 +24,12 @@ jobs:
         run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
       - run: dotnet test -c Release
       - run: dotnet pack src/CVEScanner.Cli -c Release -o artifacts -p:Version=$VERSION
+      - name: NuGet login (OIDC to a short-lived API key)
+        id: login
+        uses: NuGet/login@v1
+        with:
+          user: ${{ secrets.NUGET_USER }}   # nuget.org profile name (not the email) of the policy owner
       - name: Push to nuget.org
         run: dotnet nuget push "artifacts/*.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
         env:
-          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
