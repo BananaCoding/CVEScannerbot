@@ -8,7 +8,7 @@ on:
 # swaps it for a short-lived nuget.org key. The nuget.org trusted publishing policy must match exactly:
 # owner BananaCoding, repository CVEScannerbot, workflow file release.yml, environment nuget.
 permissions:
-  contents: read
+  contents: write   # create the GitHub release with the standalone binaries
   id-token: write   # needed for the OIDC token
 
 jobs:
@@ -33,3 +33,22 @@ jobs:
         run: dotnet nuget push "artifacts/*.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
         env:
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+
+      # Standalone binaries with .NET built in, for machines without .NET 11 (e.g. an Azure Pipelines
+      # job for a Ruby project): download one file and run it. Latest: /releases/latest/download/<name>
+      - name: Build standalone binaries
+        run: |
+          for rid in linux-x64 linux-arm64 win-x64; do   # no macOS: it would need code signing
+            dotnet publish src/CVEScanner.Cli -c Release -r "$rid" --self-contained \
+              -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:InvariantGlobalization=true \
+              -p:DebugType=none -p:PackAsTool=false -p:Version=$VERSION -o "publish/$rid"
+            ext=""; [ "$rid" = "win-x64" ] && ext=".exe"
+            mv "publish/$rid/CVEScanner.Cli$ext" "artifacts/cvescanner-$rid$ext"
+          done
+          (cd artifacts && sha256sum cvescanner-* > SHA256SUMS)
+      - name: Create GitHub release
+        run: |
+          gh release create "$GITHUB_REF_NAME" artifacts/cvescanner-* artifacts/SHA256SUMS \
+            --title "CVEScanner $VERSION" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

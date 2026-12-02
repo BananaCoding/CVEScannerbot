@@ -6,11 +6,21 @@ Inspired by [CVE-Notifier](https://github.com/agent3137/CVE-Notifier).
 
 ## Install
 
-Requires the [.NET 11 SDK or runtime](https://dotnet.microsoft.com/download/dotnet/11.0).
+**As a .NET tool** (requires the [.NET 11 SDK or runtime](https://dotnet.microsoft.com/download/dotnet/11.0)):
 
 ```bash
 dotnet tool install -g CVEScanner
 ```
+
+**Without .NET**: download the standalone binary (.NET is built in) from the [latest release](https://github.com/BananaCoding/CVEScannerbot/releases/latest). Files: `cvescanner-linux-x64`, `cvescanner-linux-arm64`, `cvescanner-win-x64.exe`, plus `SHA256SUMS`.
+
+```bash
+curl -fsSL -o cvescanner https://github.com/BananaCoding/CVEScannerbot/releases/latest/download/cvescanner-linux-x64
+chmod +x cvescanner
+./cvescanner scan --config components.yml --dry-run
+```
+
+To pin a version, replace `latest/download` with `download/v0.4.0`.
 
 ## Usage
 
@@ -248,7 +258,7 @@ dotnet run --project src/CVEScanner.Cli -- scan --dry-run
 
 ### Releasing to NuGet
 
-Push a tag `vX.Y.Z`. The `release` workflow builds, tests, packs and pushes to nuget.org with **NuGet Trusted Publishing**: no long-lived API key is stored anywhere.
+Push a tag `vX.Y.Z`. The `release` workflow builds, tests, packs and pushes to nuget.org with **NuGet Trusted Publishing**: no long-lived API key is stored anywhere. It then builds the standalone binaries and attaches them to a GitHub release for the tag, using the workflow's own `GITHUB_TOKEN`.
 
 One-time setup:
 
