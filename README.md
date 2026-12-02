@@ -179,6 +179,8 @@ A ready-to-copy sample is in [`samples/azure-devops/`](samples/azure-devops/):
 - [`pipeline.yml`](samples/azure-devops/pipeline.yml) runs daily at 08:00 (Bangkok time), installs the tool, scans, notifies, and publishes `cve-report.txt` as an artifact. It can also be run manually, with options for look-back window, dry run, and failing the run on findings.
 - [`components.yml`](samples/azure-devops/components.yml) is a config that uses the pipeline's own token for Azure DevOps work items.
 
+The sample installs .NET 11 and the NuGet tool. For a project that doesn't use .NET, you can skip both: replace the install steps with a download of the standalone binary (see [Install](#install)) and run `./cvescanner` instead of `cvescanner`.
+
 **Setup**
 
 1. Copy both files into the repo you want to scan from (`components.yml` at the repo root), then **Pipelines > New pipeline > Existing Azure Pipelines YAML file**.
