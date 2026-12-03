@@ -65,11 +65,38 @@ scan.SetAction(async (parse, ct) =>
         var notifiers = dryRun ? [] : registry.CreateAll(config.Notifiers, http);
         var source = new CveOrgSource(http, Log);
 
-        Log($"Scanning {source.Name} {window.Description} for: {string.Join(", ", config.Components)} " +
+        var sources = string.Join(" + ", new[]
+        {
+            config.Components.Any(c => c.Apt is null) ? source.Name : null,
+            config.Components.Any(c => c.Apt is not null) ? $"OSV.dev ({config.Os})" : null,
+        }.OfType<string>());
+        Log($"Scanning {sources} {window.Description} for: {string.Join(", ", config.Components)} " +
             $"(severity >= {config.Filters.MinimumSeverity}){(dryRun ? " [dry run]" : "")}");
 
-        var result = await new CveScanner(source, notifiers, Log)
+        var result = await new CveScanner(source, notifiers, Log, new OsvAptSource(http))
             .RunAsync(config, window.Since, dryRun, ct, includeUpdated: parse.GetValue(includeUpdatedOption), until: window.Until);
+        var failures = result.NotifierFailures.ToList();
+
+        // apt packages with a fix: propose the upgrade as a PR that changes the version in components.yml.
+        foreach (var upgrade in result.Upgrades ?? [])
+        {
+            if (dryRun || !config.PullRequests)
+            {
+                Log($"{upgrade.Component}: upgrade to {upgrade.Target} fixes {string.Join(", ", upgrade.Cves.Select(c => c.Id).Distinct())}" +
+                    (config.PullRequests ? " [dry run: no PR]" : ""));
+                continue;
+            }
+            try
+            {
+                await AzureDevOpsPullRequests.FromEnvironment(http, configFile.FullName, Environment.GetEnvironmentVariable, Log)
+                    .ProposeAsync(upgrade, ct);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or ConfigException)
+            {
+                failures.Add($"Pull request for {upgrade.Component.Name}: {ex.Message}");
+                Log($"Pull request for {upgrade.Component.Name}: FAILED - {ex.Message}");
+            }
+        }
 
         var report = CveTextFormatter.FormatAll(result.Matches);
         Console.WriteLine();
@@ -86,18 +113,18 @@ scan.SetAction(async (parse, ct) =>
         // Inside Azure Pipelines: show each finding as a warning on the run summary.
         if (AzurePipelines.IsRunning)
         {
-            foreach (var line in AzurePipelines.LoggingCommands(result.Matches, result.NotifierFailures))
+            foreach (var line in AzurePipelines.LoggingCommands(result.Matches, failures))
                 Console.WriteLine(line);
 
             // Remember this window: the next "--since auto" run starts where this one ended.
-            if (window.AdvancesHistory && !dryRun && result.NotifierFailures.Count == 0)
+            if (window.AdvancesHistory && !dryRun && failures.Count == 0)
             {
                 Console.WriteLine(AzurePipelines.AddBuildTag(PipelineHistory.ScannedTag));
                 Log($"Marked this run as scanned up to {window.Until:u}.");
             }
         }
 
-        if (result.NotifierFailures.Count > 0) return ExitCodes.NotifierFailed;
+        if (failures.Count > 0) return ExitCodes.NotifierFailed;
         return result.Matches.Count > 0 && parse.GetValue(failOnFindingsOption) ? ExitCodes.FindingsFound : ExitCodes.Ok;
     }
     catch (Exception ex) when (ex is ConfigException or NotifierConfigException or FormatException)

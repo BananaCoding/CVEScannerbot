@@ -64,7 +64,7 @@ public sealed class CveFilter
         };
     }
 
-    private bool MeetsSeverity(CveRecord cve) =>
+    public bool MeetsSeverity(CveRecord cve) =>
         cve.Severity == Severity.Unknown
             ? _filters.IncludeUnscored
             : cve.Severity >= _filters.MinimumSeverity;
