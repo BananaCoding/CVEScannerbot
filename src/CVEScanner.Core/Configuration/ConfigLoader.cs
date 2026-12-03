@@ -33,10 +33,12 @@ public static class ConfigLoader
         var config = new ScannerConfig
         {
             Components = raw.Components.Select(ToComponent).OfType<ComponentConfig>()
-                .DistinctBy(c => (c.Name.ToUpperInvariant(), c.Version?.ToUpperInvariant(), c.VersionFrom))
+                .DistinctBy(c => (c.Name.ToUpperInvariant(), c.Version?.ToUpperInvariant(), c.VersionFrom, c.Apt))
                 .ToList(),
             Filters = raw.Filters,
             Notifiers = raw.Notifiers,
+            Os = string.IsNullOrWhiteSpace(raw.Os) ? null : raw.Os.Trim(),
+            PullRequests = raw.PullRequests,
         };
         Validate(config);
         return config;
@@ -67,7 +69,8 @@ public static class ConfigLoader
                 return new ComponentConfig(n, string.IsNullOrEmpty(version) ? null : version, products is { Count: > 0 } ? products : null,
                     VersionFrom: fields.GetValueOrDefault("versionFrom") is { Length: > 0 } from ? from : null,
                     Package: fields.GetValueOrDefault("package") is { Length: > 0 } package ? package : null,
-                    ExactProduct: bool.TryParse(fields.GetValueOrDefault("exactProduct"), out var exact) && exact);
+                    ExactProduct: bool.TryParse(fields.GetValueOrDefault("exactProduct"), out var exact) && exact,
+                    Apt: fields.GetValueOrDefault("apt") is { Length: > 0 } apt ? apt : null);
 
             case null:
                 return null;
@@ -87,6 +90,14 @@ public static class ConfigLoader
             throw new ConfigException(
                 $"filters.severity: '{config.Filters.Severity}' is not valid. Use None, Low, Medium, High or Critical.");
 
+        foreach (var c in config.Components.Where(c => c.Apt is not null))
+        {
+            if (config.Os is null)
+                throw new ConfigException($"components: {c.Name} has an apt version, so set 'os', e.g. os: Ubuntu:24.04:LTS.");
+            if (c.Version is not null || c.VersionFrom is not null)
+                throw new ConfigException($"components: {c.Name} has apt and version/versionFrom; use one.");
+        }
+
         if (config.Notifiers.Any(n => string.IsNullOrWhiteSpace(n.Type)))
             throw new ConfigException("notifiers: every entry needs a 'type'.");
     }
@@ -98,6 +109,8 @@ internal sealed class RawConfig
     public List<object?> Components { get; set; } = [];
     public FilterConfig Filters { get; set; } = new();
     public List<NotifierConfig> Notifiers { get; set; } = [];
+    public string? Os { get; set; }
+    public bool PullRequests { get; set; }
 }
 
 public sealed class ConfigException(string message, Exception? inner = null) : Exception(message, inner);

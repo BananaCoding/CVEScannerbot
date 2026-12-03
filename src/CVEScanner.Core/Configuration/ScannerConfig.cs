@@ -8,6 +8,12 @@ public sealed class ScannerConfig
     public List<ComponentConfig> Components { get; set; } = [];
     public FilterConfig Filters { get; set; } = new();
     public List<NotifierConfig> Notifiers { get; set; } = [];
+
+    /// <summary>OSV ecosystem of the server's apt packages, e.g. "Ubuntu:24.04:LTS". Needed for components with apt.</summary>
+    public string? Os { get; set; }
+
+    /// <summary>In Azure Pipelines: open a PR that changes an apt version in this file to the version that fixes its CVEs.</summary>
+    public bool PullRequests { get; set; }
 }
 
 public sealed class FilterConfig
@@ -41,15 +47,19 @@ public sealed class FilterConfig
 /// <see cref="Package"/> is the gem or image name to look for there (default: first of Products, else Name).
 /// </summary>
 /// <see cref="ExactProduct"/>: the CVE product must be exactly the name (e.g. "Ruby", not "Ruby Driver").
+/// <see cref="Apt"/>: the installed apt (source) package version, e.g. 1.24.0-2ubuntu7.5; checked against OSV.dev
+/// for <see cref="ScannerConfig.Os"/> instead of cve.org. The package is <see cref="Package"/>, else <see cref="Name"/>.
 public sealed record ComponentConfig(string Name, string? Version = null, IReadOnlyList<string>? Products = null,
-    string? VersionFrom = null, string? Package = null, bool ExactProduct = false)
+    string? VersionFrom = null, string? Package = null, bool ExactProduct = false, string? Apt = null)
 {
     public IEnumerable<string> AllNames => Products is null ? [Name] : Products.Prepend(Name);
 
-    public override string ToString() => Version is null ? Name : $"{Name} {Version}";
+    public string AptPackage => Package ?? Name;
+
+    public override string ToString() => (Apt ?? Version) is { } v ? $"{Name} {v}" : Name;
 
     public bool Equals(ComponentConfig? other) =>
-        other is not null && Name == other.Name && Version == other.Version &&
+        other is not null && Name == other.Name && Version == other.Version && Apt == other.Apt &&
         VersionFrom == other.VersionFrom && Package == other.Package && ExactProduct == other.ExactProduct &&
         (Products ?? []).SequenceEqual(other.Products ?? []);
 

@@ -129,13 +129,45 @@ NuGet only lists the packages a project references directly; for transitive pack
 - Native gems listed once per platform in `Gemfile.lock` (`nokogiri (1.19.7-x86_64-linux-gnu)`, ...) count as one version.
 - A typed `version:` wins over `versionFrom`.
 - If the file or the name is missing, or the image isn't pinned (`latest`, `${VARIABLE}`), CVEScanner prints a warning (a pipeline warning in Azure DevOps) and checks **every** version of that component, so nothing is missed silently.
-- Software that isn't in the project files (e.g. installed directly on a server) still needs a typed `version:`.
+- Software that isn't in the project files (e.g. installed directly on a server) still needs a typed `version:`, or `apt:` for Ubuntu/Debian packages (below).
 
 Version data is read in both forms CVE records use: CVE JSON ranges (`version` + `lessThan`) and GitHub advisory strings (`">= 8.1, < 8.1.4.1"`). Ruby-style pre-releases (`4.0.0.beta23`) compare as their numeric part.
 
 A product name must **start with** the component name (`Microsoft .NET 10.0` is .NET; `Telerik UI for .NET MAUI` is not). Where that is still too loose, set `exactProduct: true`: e.g. for `Ruby`, so MongoDB's "Ruby Driver" is not taken for the Ruby language.
 
 Running two versions? List the component twice, once per version. The result shows as `Version Check:` in the text report, the Teams card and the work item.
+
+#### Server packages installed with apt (`apt`)
+
+Ubuntu and Debian fix security bugs without changing the upstream version (nginx stays 1.24.0 for the whole of Ubuntu 24.04), so cve.org's version ranges don't fit them. For these, type the **apt package version** and the release; CVEScanner checks them against the distro's own data on [OSV.dev](https://osv.dev) (free, no key) and gives the package version that fixes them.
+
+```yaml
+os: Ubuntu:24.04:LTS                         # OSV ecosystem, e.g. Ubuntu:22.04:LTS, Debian:12
+pullRequests: true                           # optional, Azure Pipelines only (below)
+components:
+  - { name: nginx, apt: 1.24.0-2ubuntu7.5 }
+  - { name: mysql-8.0, apt: 8.0.39-0ubuntu0.24.04.2 }
+```
+
+`name` (or `package`) is the **source package**, which is what OSV lists. On the server:
+
+```sh
+dpkg-query -W -f='${source:Package} ${source:Version}\n' nginx mysql-server-8.0 openssl openssh-server
+```
+
+```
+Version Check: nginx 1.24.0-2ubuntu7.5 is affected, upgrade nginx to 1.24.0-2ubuntu7.20 or later
+```
+
+- Every run asks OSV for all open CVEs of that version, so a fix published days after the CVE is still picked up. Alerts are sent only for records that changed in the scan window (`--since`), so the same CVE isn't posted every day.
+- The severity is the distro's rating (Ubuntu priority), filtered by `filters.severity` as usual.
+- Only apt packages configured? cve.org is not downloaded at all, so the scan takes seconds.
+
+**Pull requests (`pullRequests: true`):** in Azure Pipelines, for each package with a fix, CVEScanner opens a PR into the branch the pipeline ran on that changes its `apt:` version to the fixed one (the highest fix among its CVEs at `filters.severity`). DevOps upgrades the server, checks the version, then merges the PR, so `components.yml` always says what the server runs.
+
+- Branch `bug/cve-<package>-<version>`. A PR for the same package and version is never opened again (open, merged or abandoned); a newer fix opens a new PR and abandons the older open one.
+- Uses `SYSTEM_ACCESSTOKEN` (no PAT). Give the project's Build Service **Contribute**, **Create branch** and **Contribute to pull requests** on the repository.
+- `components.yml` must be in the repository the pipeline checks out (`$(Build.SourcesDirectory)`). With `--dry-run`, or without `pullRequests`, the upgrade is only printed.
 
 ### Output
 
@@ -213,7 +245,8 @@ Needs `SYSTEM_ACCESSTOKEN: $(System.AccessToken)` in the scan step's `env` (alre
 
 1. **Source:** reads the CVE Program's official delta log ([CVEProject/cvelistV5](https://github.com/CVEProject/cvelistV5)) to find CVEs published in the scan window (`--since`, or `auto` in pipelines) (plus updated ones with `--include-updated`), then fetches each record from the public CVE Services API (`cveawg.mitre.org`).
 2. **Filter:** whole-word, case-insensitive match of each component against the affected products and the summary. Keeps CVEs whose highest CVSS score (CNA or CISA ADP) is at or above `filters.severity`.
-3. **Notify:** sends the matches to every enabled notifier plugin. One failing notifier does not stop the others.
+3. **apt packages:** components with `apt:` are checked on OSV.dev instead (see above), and with `pullRequests: true` their upgrades are proposed as PRs.
+4. **Notify:** sends the matches to every enabled notifier plugin. One failing notifier does not stop the others.
 
 > Note: many fresh CVEs have no CVSS score yet. Set `includeUnscored: true` to see them anyway.
 
@@ -243,9 +276,9 @@ Then register it in `src/CVEScanner.Cli/Program.cs`. Loading external plugin DLL
 ```
 src/
   CVEScanner.Cli/                    # the dotnet tool (System.CommandLine)
-  CVEScanner.Core/                   # config, models, cve.org source, filter, formatter, plugin interfaces
+  CVEScanner.Core/                   # config, models, cve.org and OSV.dev sources, filter, formatter, plugin interfaces
   CVEScanner.Notifiers.Teams/        # MS Teams plugin
-  CVEScanner.Notifiers.AzureDevOps/  # Azure DevOps work item plugin
+  CVEScanner.Notifiers.AzureDevOps/  # Azure DevOps work item plugin, and the apt upgrade pull requests
 tests/
   CVEScanner.Tests/                  # xUnit; all HTTP is faked, no network
 ```

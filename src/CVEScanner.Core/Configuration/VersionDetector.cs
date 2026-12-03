@@ -47,7 +47,11 @@ public static partial class VersionDetector
             }
         }
 
-        return new ScannerConfig { Components = resolved, Filters = config.Filters, Notifiers = config.Notifiers };
+        return new ScannerConfig
+        {
+            Components = resolved, Filters = config.Filters, Notifiers = config.Notifiers,
+            Os = config.Os, PullRequests = config.PullRequests,
+        };
     }
 
     /// <summary>Distinct versions of <paramref name="package"/> found in the file, or a reason why none were found.</summary>
