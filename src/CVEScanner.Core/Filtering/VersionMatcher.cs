@@ -59,6 +59,10 @@ public static partial class VersionMatcher
                     candidates.Add((fixedIn, lt, false));
                 else if (v.LessThanOrEqual?.Trim() is { } le && le != "*" && ParseVersion(le) is { } lastBad)
                     candidates.Add((lastBad, le, true));
+                // Oracle "8.4.0-8.4.13": 8.4.13 is the last affected version.
+                else if (DashRangePattern().Match(v.Version.Trim()) is { Success: true } dash
+                         && ParseVersion(dash.Groups[2].Value) is { } dashHigh)
+                    candidates.Add((dashHigh, dash.Groups[2].Value, true));
             }
             else if (status == "unaffected" && ParseVersion(v.Version) is { } safe && Compare(safe, installed) > 0)
             {
@@ -138,6 +142,10 @@ public static partial class VersionMatcher
         }
 
         var exact = v.Version.Trim();
+        // Oracle records put an inclusive range in "version": "8.4.0-8.4.13" (not "8.4.0" with a "-13" suffix).
+        if (DashRangePattern().Match(exact) is { Success: true } dash
+            && ParseVersion(dash.Groups[1].Value) is { } low && ParseVersion(dash.Groups[2].Value) is { } high)
+            return Compare(installed, low) >= 0 && Compare(installed, high) <= 0;
         if (WildcardPattern().Match(exact) is { Success: true } wildcard)
             return ParseVersion(wildcard.Groups[1].Value) is { } prefix && StartsWith(installed, prefix);
         return ParseVersion(exact) is { } version ? Compare(installed, version) == 0 : null;
@@ -177,6 +185,9 @@ public static partial class VersionMatcher
             _ => cmp == 0,
         };
     }
+
+    [GeneratedRegex(@"^[vV]?(\d+(?:\.\d+)+)\s*-\s*[vV]?(\d+(?:\.\d+)+)$")]
+    private static partial Regex DashRangePattern();
 
     [GeneratedRegex(@"^(>=|<=|==|>|<|=)?\s*(\S+)$")]
     private static partial Regex ConstraintPattern();
