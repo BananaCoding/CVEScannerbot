@@ -89,6 +89,32 @@ public class VersionCheckTests
         Assert.Equal(expected, VersionMatcher.Check([product], Nginx, installed));
     }
 
+    [Theory]
+    [InlineData("8.4.0", VersionStatus.Affected)]
+    [InlineData("8.4.7", VersionStatus.Affected)]       // inside, not only the first number
+    [InlineData("8.4.13", VersionStatus.Affected)]      // inclusive
+    [InlineData("8.4.14", VersionStatus.NotAffected)]
+    [InlineData("8.0.40", VersionStatus.NotAffected)]
+    [InlineData("9.7.2", VersionStatus.Affected)]
+    public void Oracle_dash_range_in_version(string installed, VersionStatus expected)
+    {
+        // As in CVE-2026-114952 (Oracle MySQL): the whole range is one "version" text.
+        var product = Nginx_(null,
+            new AffectedVersion("8.4.0-8.4.13", "affected"),
+            new AffectedVersion("9.7.0-9.7.4", "affected"));
+        Assert.Equal(expected, VersionMatcher.Check([product], Nginx, installed));
+        if (expected == VersionStatus.Affected)
+            Assert.StartsWith("a version later than ", VersionMatcher.FindFix([product], Nginx, installed));
+    }
+
+    [Fact]
+    public void Prerelease_suffix_is_not_a_range()
+    {
+        var product = Nginx_(null, new AffectedVersion("1.24.0-rc1", "affected"));
+        Assert.Equal(VersionStatus.Affected, VersionMatcher.Check([product], Nginx, "1.24.0"));
+        Assert.Equal(VersionStatus.NotAffected, VersionMatcher.Check([product], Nginx, "1.24.5"));
+    }
+
     [Fact]
     public void Explicit_unaffected_wins_over_affected_range()
     {
