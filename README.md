@@ -56,6 +56,7 @@ notifiers:
   - type: teams
     settings:
       webhookUrlEnv: CVESCANNER_TEAMS_WEBHOOK
+      # title: Duty Planner     # optional; in Azure Pipelines it defaults to the project name
   - type: azuredevops
     settings:
       organization: your-org
@@ -63,6 +64,8 @@ notifiers:
       workItemType: User Story
       patEnv: AZDO_PAT
 ```
+
+The Teams card's header names the project ("🚨 CVEScanner — SWAP Duty Planner: 3 new CVE(s) found"), so alerts from several projects in one chat can be told apart. In Azure Pipelines it also has an **Open the pipeline run** button.
 
 #### Version check
 
