@@ -55,4 +55,36 @@ public class TeamsNotifierTests
         await Assert.ThrowsAsync<HttpRequestException>(() =>
             new TeamsNotifier(handler.CreateClient(), Webhook).NotifyAsync([Fixtures.Cve()], CancellationToken.None));
     }
+
+    [Fact]
+    public async Task Header_names_the_project_and_card_links_the_run()
+    {
+        var handler = new FakeHttpHandler(_ => FakeHttpHandler.Json("{}"));
+        var run = new Uri("https://dev.azure.com/bananacoding/SWAP%20Duty%20Planner/_build/results?buildId=7");
+        await new TeamsNotifier(handler.CreateClient(), Webhook, title: "SWAP Duty Planner", runUrl: run)
+            .NotifyAsync([Fixtures.Cve()], CancellationToken.None);
+
+        using var doc = JsonDocument.Parse(handler.Requests.Single().Body);
+        var content = doc.RootElement.GetProperty("attachments")[0].GetProperty("content");
+        Assert.Equal("🚨 CVEScanner — SWAP Duty Planner: 1 new CVE(s) found", content.GetProperty("body")[0].GetProperty("text").GetString());
+        var action = content.GetProperty("actions")[0];
+        Assert.Equal("Action.OpenUrl", action.GetProperty("type").GetString());
+        Assert.Equal(run.AbsoluteUri, action.GetProperty("url").GetString());
+    }
+
+    [Fact]
+    public void Run_url_comes_from_azure_pipelines_variables()
+    {
+        var env = new Dictionary<string, string>
+        {
+            ["SYSTEM_COLLECTIONURI"] = "https://dev.azure.com/bananacoding/",
+            ["SYSTEM_TEAMPROJECT"] = "SWAP Duty Planner",
+            ["BUILD_BUILDID"] = "1234",
+        };
+        Assert.Equal("https://dev.azure.com/bananacoding/SWAP%20Duty%20Planner/_build/results?buildId=1234",
+            TeamsNotifierFactory.RunUrl(k => env.GetValueOrDefault(k))!.AbsoluteUri);
+        Assert.Null(TeamsNotifierFactory.RunUrl(_ => null));                        // not in Azure Pipelines
+        env["BUILD_BUILDID"] = "1 OR 2";
+        Assert.Null(TeamsNotifierFactory.RunUrl(k => env.GetValueOrDefault(k)));
+    }
 }
