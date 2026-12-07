@@ -228,6 +228,16 @@ In the run, every finding appears as a warning on the summary page and the step 
 | Azure Pipelines (recommended) | `patEnv: SYSTEM_ACCESSTOKEN`, `authScheme: Bearer` | `$(System.AccessToken)`: short-lived, nothing to store |
 | Anywhere else | `patEnv: AZDO_PAT` (default), `authScheme: Basic` (default) | a PAT with *Work Items: Read & Write*, kept in a secret store |
 
+**Where the work items go** (`azuredevops` notifier): one work item per CVE, of type `workItemType` (default `User Story`).
+
+| Settings | Result |
+|---|---|
+| no `parent`, no `iterationPath` | in the backlog (use `User Story` or `Bug`: a `Task` with no parent shows in neither the backlog nor the taskboard) |
+| `iterationPath: Project\Sprint 7` | in that sprint |
+| `parent: 12345`, `workItemType: Task` | a child of work item 12345, in its area and sprint, so it shows in that row of the taskboard. Move the parent to the next sprint and new items follow it. `areaPath`/`iterationPath` in the config still win. |
+
+With `parent`, the parent is read once per run, only when there is something to create. If it can't be read (wrong ID, deleted, no permission), the notifier fails and the run goes red.
+
 ### How it remembers what was already reported (no database, no state file)
 
 The sample pipeline uses `--since auto`. The pipeline's own run history is the memory:

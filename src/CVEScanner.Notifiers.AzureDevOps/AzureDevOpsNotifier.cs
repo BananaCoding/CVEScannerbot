@@ -12,7 +12,9 @@ namespace CVEScanner.Notifiers.AzureDevOps;
 /// <summary>
 /// Creates one Azure DevOps work item (User Story, Bug, Task, ...) per CVE.
 /// Skips CVEs that already have a work item whose title contains the CVE ID, so repeated scans
-/// don't create duplicates. Auth: Personal Access Token (Work Items: Read &amp; Write) from an env var.
+/// don't create duplicates. With <see cref="AzureDevOpsOptions.Parent"/>, each one is a child of that work item
+/// and takes its area and iteration (unless set here), so it follows the parent from sprint to sprint.
+/// Auth: Personal Access Token (Work Items: Read &amp; Write) from an env var.
 /// </summary>
 public sealed class AzureDevOpsNotifier(HttpClient httpClient, AzureDevOpsOptions options) : INotifier
 {
@@ -22,12 +24,34 @@ public sealed class AzureDevOpsNotifier(HttpClient httpClient, AzureDevOpsOption
 
     public async Task NotifyAsync(IReadOnlyList<CveRecord> cves, CancellationToken cancellationToken)
     {
+        var effective = options;
+        var parentRead = false;
         foreach (var cve in cves)
         {
             if (await WorkItemExistsAsync(cve.Id, cancellationToken))
                 continue;
-            await CreateWorkItemAsync(cve, cancellationToken);
+            if (options.Parent is { } parent && !parentRead)
+            {
+                effective = await WithParentPathsAsync(parent, cancellationToken);
+                parentRead = true;
+            }
+            await CreateWorkItemAsync(cve, effective, cancellationToken);
         }
+    }
+
+    // Read once per run, and only when there is something to create. A missing parent fails the run.
+    private async Task<AzureDevOpsOptions> WithParentPathsAsync(int parent, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get,
+            $"{ProjectUrl}/_apis/wit/workitems/{parent}?fields=System.AreaPath,System.IterationPath&api-version={ApiVersion}");
+        using var response = await SendAsync(request, ct);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        var fields = doc.RootElement.GetProperty("fields");
+        return options with
+        {
+            AreaPath = options.AreaPath ?? fields.GetProperty("System.AreaPath").GetString(),
+            IterationPath = options.IterationPath ?? fields.GetProperty("System.IterationPath").GetString(),
+        };
     }
 
     private string ProjectUrl =>
@@ -56,12 +80,12 @@ public sealed class AzureDevOpsNotifier(HttpClient httpClient, AzureDevOpsOption
         return doc.RootElement.TryGetProperty("workItems", out var items) && items.GetArrayLength() > 0;
     }
 
-    private async Task CreateWorkItemAsync(CveRecord cve, CancellationToken ct)
+    private async Task CreateWorkItemAsync(CveRecord cve, AzureDevOpsOptions effective, CancellationToken ct)
     {
         var type = Uri.EscapeDataString(options.WorkItemType);
         using var request = new HttpRequestMessage(HttpMethod.Post, $"{ProjectUrl}/_apis/wit/workitems/${type}?api-version={ApiVersion}")
         {
-            Content = new StringContent(JsonSerializer.Serialize(BuildPatch(cve, options)), Encoding.UTF8, "application/json-patch+json"),
+            Content = new StringContent(JsonSerializer.Serialize(BuildPatch(cve, effective)), Encoding.UTF8, "application/json-patch+json"),
         };
         using var _ = await SendAsync(request, ct);
     }
@@ -77,6 +101,17 @@ public sealed class AzureDevOpsNotifier(HttpClient httpClient, AzureDevOpsOption
         if (options.AreaPath is { } area) ops.Add(Add("/fields/System.AreaPath", area));
         if (options.IterationPath is { } iteration) ops.Add(Add("/fields/System.IterationPath", iteration));
         if (options.AssignedTo is { } assignee) ops.Add(Add("/fields/System.AssignedTo", assignee));
+        if (options.Parent is { } parent)
+            ops.Add(new
+            {
+                op = "add",
+                path = "/relations/-",
+                value = new
+                {
+                    rel = "System.LinkTypes.Hierarchy-Reverse",  // "Parent" link: this item is a child of parent
+                    url = $"{options.BaseUrl.TrimEnd('/')}/{Uri.EscapeDataString(options.Organization)}/_apis/wit/workItems/{parent}",
+                },
+            });
         return ops;
 
         static object Add(string path, string value) => new { op = "add", path, value };
@@ -131,6 +166,8 @@ public sealed record AzureDevOpsOptions
     public string? AreaPath { get; init; }
     public string? IterationPath { get; init; }
     public string? AssignedTo { get; init; }
+    /// <summary>Work item ID to put new items under (e.g. a User Story for Tasks). Optional.</summary>
+    public int? Parent { get; init; }
     public IReadOnlyList<string> Tags { get; init; } = [];
     /// <summary>The PAT, or the pipeline's System.AccessToken when <see cref="UseBearerToken"/> is true.</summary>
     public required string PersonalAccessToken { get; init; }
@@ -153,6 +190,7 @@ public sealed record AzureDevOpsOptions
 ///       project: Security
 ///       workItemType: User Story        # or Bug, Task, Issue...
 ///       areaPath: Security\CVE          # optional
+///       parent: 12345                   # optional: create each item under this work item, in its sprint
 ///       tags: nginx-fleet;prod          # optional, ';'-separated
 ///       patEnv: AZDO_PAT                # name of the env var holding the PAT
 ///       authScheme: Basic               # Basic (PAT, default) or Bearer (pipeline System.AccessToken)
@@ -179,6 +217,12 @@ public sealed class AzureDevOpsNotifierFactory : INotifierFactory
             AreaPath = context.Get("areaPath"),
             IterationPath = context.Get("iterationPath"),
             AssignedTo = context.Get("assignedTo"),
+            Parent = context.Get("parent") switch
+            {
+                null => null,
+                var p when int.TryParse(p, NumberStyles.None, CultureInfo.InvariantCulture, out var id) && id > 0 => id,
+                var p => throw new NotifierConfigException($"parent '{p}' is not valid. Use the parent work item's ID, e.g. 12345."),
+            },
             Tags = (context.Get("tags") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
             PersonalAccessToken = context.GetSecretFromEnvironment("patEnv", DefaultPatEnvVar),
         });
