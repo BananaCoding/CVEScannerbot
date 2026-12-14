@@ -70,7 +70,7 @@ public static class CveRecordParser
 
     private static List<string> AffectedProducts(JsonElement cna) =>
         Array(cna, "affected")
-            .Select(x => $"{Str(x, "vendor")} {Str(x, "product")}".Trim())
+            .Select(x => $"{Str(x, "vendor")} {Product(x)}".Trim())
             .Where(s => s.Length > 0)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -78,7 +78,7 @@ public static class CveRecordParser
     private static IEnumerable<AffectedProduct> AffectedWithVersions(JsonElement container) =>
         Array(container, "affected").Select(x => new AffectedProduct(
             Str(x, "vendor") ?? "",
-            Str(x, "product") ?? "",
+            Product(x) ?? "",
             Str(x, "defaultStatus"),
             Array(x, "versions")
                 .Where(v => Str(v, "version") is not null)
@@ -87,6 +87,9 @@ public static class CveRecordParser
                     Str(v, "lessThan"), Str(v, "lessThanOrEqual"), Str(v, "versionType")))
                 .ToList()))
         .Where(p => p.Label.Length > 0);
+
+    // CVE 5 lets a record name a package (packageName + collectionURL, e.g. a GitHub repo) instead of vendor/product.
+    private static string? Product(JsonElement affected) => Str(affected, "product") ?? Str(affected, "packageName");
 
     private static IEnumerable<string> References(JsonElement container) =>
         Array(container, "references").Select(r => Str(r, "url")).OfType<string>();

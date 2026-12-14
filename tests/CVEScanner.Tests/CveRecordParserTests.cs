@@ -69,4 +69,23 @@ public class CveRecordParserTests
     {
         Assert.Throws<InvalidDataException>(() => Parse("""{"hello":"world"}"""));
     }
+
+    /// <summary>Shape of CVE-2026-19496: a Red Hat package that only mentions PostgreSQL in its description.</summary>
+    [Fact]
+    public void Reads_package_name_as_the_product_so_a_mention_is_not_a_match()
+    {
+        var cve = Parse("""
+            {"cveMetadata": {"cveId": "CVE-2026-19496"},
+             "containers": {"cna": {
+               "affected": [{"packageName": "sources-api-go", "collectionURL": "https://github.com/RedHatInsights/sources-api-go",
+                             "defaultStatus": "affected"}],
+               "descriptions": [{"lang": "en", "value": "SQL injection in sources-api-go allows arbitrary PostgreSQL function execution."}],
+               "metrics": [{"cvssV3_1": {"version": "3.1", "baseScore": 8.8}}]}}}
+            """);
+
+        Assert.Equal(["sources-api-go"], cve.AffectedProducts);
+        var filter = new CVEScanner.Core.Filtering.CveFilter(
+            [new CVEScanner.Core.Configuration.ComponentConfig("PostgreSQL", "18.6")], new CVEScanner.Core.Configuration.FilterConfig());
+        Assert.Empty(filter.Apply([cve]));   // other product, not "not verified"
+    }
 }
