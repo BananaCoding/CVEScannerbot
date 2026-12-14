@@ -25,6 +25,7 @@ public class CloseFixedTests
         public List<(int Id, string Reason)> Closed { get; } = [];
         public Task NotifyAsync(IReadOnlyList<CveRecord> cves, CancellationToken ct) => Task.CompletedTask;
         public Task<IReadOnlyList<OpenCveWorkItem>> GetOpenAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<OpenCveWorkItem>>(open);
+        public Task<bool> ExistsAsync(string cveId, CancellationToken ct) => Task.FromResult(open.Any(o => o.CveId == cveId));
         public Task CloseAsync(OpenCveWorkItem item, string reason, CancellationToken ct)
         {
             Closed.Add((item.Id, reason));

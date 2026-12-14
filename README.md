@@ -78,7 +78,7 @@ When a component has a `version`, CVEScanner reads the CVE record's `affected` l
 | **not verified** | the record has no usable version data (`n/a`, commit hashes) | yes, marked "please check manually" |
 | **other product** | the record's affected list names other products only (e.g. *pgjdbc*, or *psqlODBC* from the PostgreSQL vendor); your component is only mentioned in the text | no (set `includeOtherProducts: true` to show them, marked "likely not yours") |
 
-Set `includeUnverifiedVersions: false` to report only **affected** CVEs. Versions are compared against the CVE's **product** name, not the vendor; if the records call your software something else, add it under `products:` (e.g. Ruby On Rails → `rails`, `actionpack`).
+Set `includeUnverifiedVersions: false` to report only **affected** CVEs. Many CVEs get their version data days after they are published, so also run with `--include-updated`: the CVE is reported when its record is updated to say your version is affected, not missed. With the Azure DevOps notifier, a CVE that already has a work item (open or closed) is not sent to any notifier again, so Teams posts each CVE once even when its record keeps changing. Versions are compared against the CVE's **product** name, not the vendor; if the records call your software something else, add it under `products:` (e.g. Ruby On Rails → `rails`, `actionpack`).
 
 **Which version to upgrade to:** for an affected version, CVEScanner also says where the fix is, taken from the end of the affected range your version is in (or the first `unaffected` version above yours). It picks the closest fix in your release line, not the newest major version:
 

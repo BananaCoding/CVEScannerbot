@@ -10,6 +10,9 @@ public interface ICveWorkItems
     Task<IReadOnlyList<OpenCveWorkItem>> GetOpenAsync(CancellationToken cancellationToken);
 
     Task CloseAsync(OpenCveWorkItem item, string reason, CancellationToken cancellationToken);
+
+    /// <summary>True when the CVE already has an item (open or closed; a Removed one doesn't count).</summary>
+    Task<bool> ExistsAsync(string cveId, CancellationToken cancellationToken);
 }
 
 /// <param name="Title">e.g. "[High] CVE-2026-1: PostgreSQL 18.6": the components after ": " are the ones it was opened for.</param>

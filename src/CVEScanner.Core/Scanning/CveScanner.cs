@@ -48,14 +48,15 @@ public sealed class CveScanner(ICveSource source, IReadOnlyList<INotifier> notif
         }
 
         var failures = new List<string>();
-        if (!dryRun && matches.Count > 0)
+        var toNotify = dryRun ? matches : await WithoutTrackedAsync(matches, ct);
+        if (!dryRun && toNotify.Count > 0)
         {
             foreach (var notifier in notifiers)
             {
                 try
                 {
-                    await notifier.NotifyAsync(matches, ct);
-                    log?.Invoke($"{notifier.Name}: notified {matches.Count} CVE(s).");
+                    await notifier.NotifyAsync(toNotify, ct);
+                    log?.Invoke($"{notifier.Name}: notified {toNotify.Count} CVE(s).");
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -91,6 +92,38 @@ public sealed class CveScanner(ICveSource source, IReadOnlyList<INotifier> notif
         }
 
         return new ScanResult(scanned, matches, failures, upgrades, closed);
+    }
+
+    /// <summary>
+    /// With a work item notifier (Azure DevOps), CVEs that already have an item are not sent to any notifier again,
+    /// so Teams posts a CVE once even when its record is updated later (--include-updated). Checked before anything
+    /// is created. If the check fails, everything is sent: a repeat is better than a missed alert.
+    /// </summary>
+    private async Task<IReadOnlyList<CveRecord>> WithoutTrackedAsync(IReadOnlyList<CveRecord> matches, CancellationToken ct)
+    {
+        var trackers = notifiers.OfType<ICveWorkItems>().ToList();
+        if (trackers.Count == 0 || matches.Count == 0) return matches;
+        try
+        {
+            var fresh = new List<CveRecord>();
+            foreach (var cve in matches)
+                if (!await AnyAsync(trackers, cve.Id, ct)) fresh.Add(cve);
+            if (fresh.Count < matches.Count)
+                log?.Invoke($"Skipped {matches.Count - fresh.Count} CVE(s) that already have a work item.");
+            return fresh;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log?.Invoke($"Existing work item check FAILED - {ex.Message}; notifying all {matches.Count} CVE(s).");
+            return matches;
+        }
+
+        static async Task<bool> AnyAsync(List<ICveWorkItems> trackers, string id, CancellationToken ct)
+        {
+            foreach (var t in trackers)
+                if (await t.ExistsAsync(id, ct)) return true;
+            return false;
+        }
     }
 
     /// <summary>

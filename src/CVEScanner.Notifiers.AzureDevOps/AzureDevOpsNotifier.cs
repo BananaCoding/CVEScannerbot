@@ -28,7 +28,7 @@ public sealed class AzureDevOpsNotifier(HttpClient httpClient, AzureDevOpsOption
         var parentRead = false;
         foreach (var cve in cves)
         {
-            if (await WorkItemExistsAsync(cve.Id, cancellationToken))
+            if (await ExistsAsync(cve.Id, cancellationToken))
                 continue;
             if (options.Parent is { } parent && !parentRead)
             {
@@ -57,7 +57,7 @@ public sealed class AzureDevOpsNotifier(HttpClient httpClient, AzureDevOpsOption
     private string ProjectUrl =>
         $"{options.BaseUrl.TrimEnd('/')}/{Uri.EscapeDataString(options.Organization)}/{Uri.EscapeDataString(options.Project)}";
 
-    internal async Task<bool> WorkItemExistsAsync(string cveId, CancellationToken ct)
+    public async Task<bool> ExistsAsync(string cveId, CancellationToken ct)
     {
         // cveId comes from cve.org data; allow only the CVE ID charset before putting it in WIQL.
         if (!System.Text.RegularExpressions.Regex.IsMatch(cveId, @"^CVE-\d{4}-\d+$"))
