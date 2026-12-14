@@ -16,7 +16,7 @@ namespace CVEScanner.Notifiers.AzureDevOps;
 /// and takes its area and iteration (unless set here), so it follows the parent from sprint to sprint.
 /// Auth: Personal Access Token (Work Items: Read &amp; Write) from an env var.
 /// </summary>
-public sealed class AzureDevOpsNotifier(HttpClient httpClient, AzureDevOpsOptions options) : INotifier
+public sealed class AzureDevOpsNotifier(HttpClient httpClient, AzureDevOpsOptions options) : INotifier, ICveWorkItems
 {
     private const string ApiVersion = "7.1";
 
@@ -28,7 +28,7 @@ public sealed class AzureDevOpsNotifier(HttpClient httpClient, AzureDevOpsOption
         var parentRead = false;
         foreach (var cve in cves)
         {
-            if (await WorkItemExistsAsync(cve.Id, cancellationToken))
+            if (await ExistsAsync(cve.Id, cancellationToken))
                 continue;
             if (options.Parent is { } parent && !parentRead)
             {
@@ -57,7 +57,7 @@ public sealed class AzureDevOpsNotifier(HttpClient httpClient, AzureDevOpsOption
     private string ProjectUrl =>
         $"{options.BaseUrl.TrimEnd('/')}/{Uri.EscapeDataString(options.Organization)}/{Uri.EscapeDataString(options.Project)}";
 
-    internal async Task<bool> WorkItemExistsAsync(string cveId, CancellationToken ct)
+    public async Task<bool> ExistsAsync(string cveId, CancellationToken ct)
     {
         // cveId comes from cve.org data; allow only the CVE ID charset before putting it in WIQL.
         if (!System.Text.RegularExpressions.Regex.IsMatch(cveId, @"^CVE-\d{4}-\d+$"))
@@ -78,6 +78,59 @@ public sealed class AzureDevOpsNotifier(HttpClient httpClient, AzureDevOpsOption
         using var response = await SendAsync(request, ct);
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
         return doc.RootElement.TryGetProperty("workItems", out var items) && items.GetArrayLength() > 0;
+    }
+
+    /// <summary>Work items tagged CVEScanner, with a CVE ID in the title, not yet closed or removed.</summary>
+    public async Task<IReadOnlyList<OpenCveWorkItem>> GetOpenAsync(CancellationToken ct)
+    {
+        var done = new[] { options.ClosedState, "Closed", "Done", "Removed", "Resolved" }
+            .Distinct(StringComparer.OrdinalIgnoreCase).Select(s => $"'{s.Replace("'", "''", StringComparison.Ordinal)}'");
+        var wiql = new
+        {
+            query = "SELECT [System.Id] FROM WorkItems " +
+                    "WHERE [System.TeamProject] = @project " +
+                    "AND [System.Tags] CONTAINS 'CVEScanner' " +
+                    $"AND [System.State] NOT IN ({string.Join(", ", done)})",
+        };
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{ProjectUrl}/_apis/wit/wiql?api-version={ApiVersion}")
+        {
+            Content = JsonContent.Create(wiql),
+        };
+        List<int> ids;
+        using (var response = await SendAsync(request, ct))
+        using (var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct)))
+            ids = doc.RootElement.GetProperty("workItems").EnumerateArray().Select(w => w.GetProperty("id").GetInt32()).ToList();
+
+        var result = new List<OpenCveWorkItem>();
+        foreach (var batch in ids.Chunk(200))  // the work items API takes at most 200 IDs per call
+        {
+            using var get = new HttpRequestMessage(HttpMethod.Get,
+                $"{ProjectUrl}/_apis/wit/workitems?ids={string.Join(',', batch)}&fields=System.Title&api-version={ApiVersion}");
+            using var response = await SendAsync(get, ct);
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+            foreach (var item in doc.RootElement.GetProperty("value").EnumerateArray())
+            {
+                var title = item.GetProperty("fields").GetProperty("System.Title").GetString() ?? "";
+                if (System.Text.RegularExpressions.Regex.Match(title, @"CVE-\d{4}-\d+") is { Success: true } m)
+                    result.Add(new OpenCveWorkItem(item.GetProperty("id").GetInt32(), m.Value, title));
+            }
+        }
+        return result;
+    }
+
+    /// <summary>Sets the closed state and leaves the reason as a comment.</summary>
+    public async Task CloseAsync(OpenCveWorkItem item, string reason, CancellationToken ct)
+    {
+        var patch = new object[]
+        {
+            new { op = "add", path = "/fields/System.State", value = options.ClosedState },
+            new { op = "add", path = "/fields/System.History", value = WebUtility.HtmlEncode($"Closed by CVEScanner: {reason}.") },
+        };
+        using var request = new HttpRequestMessage(HttpMethod.Patch, $"{ProjectUrl}/_apis/wit/workitems/{item.Id}?api-version={ApiVersion}")
+        {
+            Content = new StringContent(JsonSerializer.Serialize(patch), Encoding.UTF8, "application/json-patch+json"),
+        };
+        using var _ = await SendAsync(request, ct);
     }
 
     private async Task CreateWorkItemAsync(CveRecord cve, AzureDevOpsOptions effective, CancellationToken ct)
@@ -169,6 +222,8 @@ public sealed record AzureDevOpsOptions
     /// <summary>Work item ID to put new items under (e.g. a User Story for Tasks). Optional.</summary>
     public int? Parent { get; init; }
     public IReadOnlyList<string> Tags { get; init; } = [];
+    /// <summary>State closeFixed sets, e.g. Closed (Agile, CMMI) or Done (Scrum, Basic).</summary>
+    public string ClosedState { get; init; } = "Closed";
     /// <summary>The PAT, or the pipeline's System.AccessToken when <see cref="UseBearerToken"/> is true.</summary>
     public required string PersonalAccessToken { get; init; }
 
@@ -192,6 +247,7 @@ public sealed record AzureDevOpsOptions
 ///       areaPath: Security\CVE          # optional
 ///       parent: 12345                   # optional: create each item under this work item, in its sprint
 ///       tags: nginx-fleet;prod          # optional, ';'-separated
+///       closedState: Closed             # optional: state closeFixed sets (Done for Scrum/Basic)
 ///       patEnv: AZDO_PAT                # name of the env var holding the PAT
 ///       authScheme: Basic               # Basic (PAT, default) or Bearer (pipeline System.AccessToken)
 /// </summary>
@@ -223,6 +279,7 @@ public sealed class AzureDevOpsNotifierFactory : INotifierFactory
                 var p when int.TryParse(p, NumberStyles.None, CultureInfo.InvariantCulture, out var id) && id > 0 => id,
                 var p => throw new NotifierConfigException($"parent '{p}' is not valid. Use the parent work item's ID, e.g. 12345."),
             },
+            ClosedState = context.Get("closedState") ?? "Closed",
             Tags = (context.Get("tags") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
             PersonalAccessToken = context.GetSecretFromEnvironment("patEnv", DefaultPatEnvVar),
         });

@@ -13,4 +13,7 @@ public interface ICveSource
     /// </summary>
     Task<IReadOnlyList<CveRecord>> GetChangedSinceAsync(DateTimeOffset since, DateTimeOffset? until, bool includeUpdated,
         CancellationToken cancellationToken);
+
+    /// <summary>One CVE by ID, or null when it can't be read.</summary>
+    Task<CveRecord?> GetByIdAsync(string cveId, CancellationToken cancellationToken);
 }

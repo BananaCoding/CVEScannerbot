@@ -78,7 +78,7 @@ When a component has a `version`, CVEScanner reads the CVE record's `affected` l
 | **not verified** | the record has no usable version data (`n/a`, commit hashes) | yes, marked "please check manually" |
 | **other product** | the record's affected list names other products only (e.g. *pgjdbc*, or *psqlODBC* from the PostgreSQL vendor); your component is only mentioned in the text | no (set `includeOtherProducts: true` to show them, marked "likely not yours") |
 
-Set `includeUnverifiedVersions: false` to report only **affected** CVEs. Versions are compared against the CVE's **product** name, not the vendor; if the records call your software something else, add it under `products:` (e.g. Ruby On Rails → `rails`, `actionpack`).
+Set `includeUnverifiedVersions: false` to report only **affected** CVEs. Many CVEs get their version data days after they are published, so also run with `--include-updated`: the CVE is reported when its record is updated to say your version is affected, not missed. With the Azure DevOps notifier, a CVE that already has a work item (open or closed) is not sent to any notifier again, so Teams posts each CVE once even when its record keeps changing. Versions are compared against the CVE's **product** name, not the vendor; if the records call your software something else, add it under `products:` (e.g. Ruby On Rails → `rails`, `actionpack`).
 
 **Which version to upgrade to:** for an affected version, CVEScanner also says where the fix is, taken from the end of the affected range your version is in (or the first `unaffected` version above yours). It picks the closest fix in your release line, not the newest major version:
 
@@ -171,6 +171,21 @@ Version Check: nginx 1.24.0-2ubuntu7.5 is affected, upgrade nginx to 1.24.0-2ubu
 - Branch `bug/cve-<package>-<version>`. A PR for the same package and version is never opened again (open, merged or abandoned); a newer fix opens a new PR and abandons the older open one.
 - Uses `SYSTEM_ACCESSTOKEN` (no PAT). Give the project's Build Service **Contribute**, **Create branch** and **Contribute to pull requests** on the repository.
 - `components.yml` must be in the repository the pipeline checks out (`$(Build.SourcesDirectory)`). With `--dry-run`, or without `pullRequests`, the upgrade is only printed.
+
+#### Close fixed work items (`closeFixed`)
+
+After an upgrade, change the version in `components.yml`; the next scan closes the work items it no longer applies to.
+
+```yaml
+closeFixed: true
+components:
+  - name: PostgreSQL
+    version: "18.7"          # was 18.6: its open CVE work items are re-checked against 18.7
+```
+
+- Every run (not `--dry-run`) re-checks the open work items tagged `CVEScanner` that have a CVE ID in the title, for the components named in the title.
+- It closes one only on a clear answer: the CVE record says every one of those versions is **not affected** or names **another product** (the component was only mentioned in the text; kept with `includeOtherProducts: true`), or, for `apt:` packages, OSV.dev no longer lists the CVE for the installed version. "Not verified", components no longer in the file, and records that can't be read stay open. So a "not verified" card closes by itself once the record gets version data that rules your version out.
+- Closing sets the state to `closedState` (Azure DevOps notifier setting, default `Closed`; use `Done` for Scrum/Basic) and adds a comment, e.g. *Closed by CVEScanner: PostgreSQL 18.7 not affected.* Reopen it if that's wrong.
 
 ### Output
 

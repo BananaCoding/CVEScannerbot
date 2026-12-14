@@ -31,7 +31,8 @@ public sealed class CveFilter
             .Where(c => c.MatchedComponents.Count > 0 && MeetsSeverity(c))
             .ToList();
 
-    private CveRecord WithMatches(CveRecord cve)
+    /// <summary>Every component the CVE mentions, with its version check, before the filters drop any.</summary>
+    public IReadOnlyList<ComponentMatch> Check(CveRecord cve)
     {
         var haystack = string.Join('\n', cve.AffectedProducts.Append(cve.Summary));
         var matches = new List<ComponentMatch>();
@@ -43,19 +44,21 @@ public sealed class CveFilter
             var status = component.Version is null
                 ? VersionStatus.NotChecked
                 : VersionMatcher.Check(cve.Affected, pattern, component.Version, component.ExactProduct);
-
-            var keep = status switch
-            {
-                VersionStatus.NotAffected => false,
-                VersionStatus.Unverified => _filters.IncludeUnverifiedVersions,
-                VersionStatus.OtherProduct => _filters.IncludeOtherProducts,
-                _ => true,
-            };
-            if (!keep) continue;
-
             var fix = status == VersionStatus.Affected ? VersionMatcher.FindFix(cve.Affected, pattern, component.Version!, component.ExactProduct) : null;
             matches.Add(new ComponentMatch(component.Name, component.Version, status, fix));
         }
+        return matches;
+    }
+
+    private CveRecord WithMatches(CveRecord cve)
+    {
+        var matches = Check(cve).Where(m => m.Status switch
+        {
+            VersionStatus.NotAffected => false,
+            VersionStatus.Unverified => _filters.IncludeUnverifiedVersions,
+            VersionStatus.OtherProduct => _filters.IncludeOtherProducts,
+            _ => true,
+        }).ToList();
 
         return cve with
         {

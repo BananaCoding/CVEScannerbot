@@ -50,7 +50,7 @@ public static partial class VersionDetector
         return new ScannerConfig
         {
             Components = resolved, Filters = config.Filters, Notifiers = config.Notifiers,
-            Os = config.Os, PullRequests = config.PullRequests,
+            Os = config.Os, PullRequests = config.PullRequests, CloseFixed = config.CloseFixed,
         };
     }
 

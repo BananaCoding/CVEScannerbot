@@ -39,6 +39,7 @@ public static class ConfigLoader
             Notifiers = raw.Notifiers,
             Os = string.IsNullOrWhiteSpace(raw.Os) ? null : raw.Os.Trim(),
             PullRequests = raw.PullRequests,
+            CloseFixed = raw.CloseFixed,
         };
         Validate(config);
         return config;
@@ -111,6 +112,7 @@ internal sealed class RawConfig
     public List<NotifierConfig> Notifiers { get; set; } = [];
     public string? Os { get; set; }
     public bool PullRequests { get; set; }
+    public bool CloseFixed { get; set; }
 }
 
 public sealed class ConfigException(string message, Exception? inner = null) : Exception(message, inner);
