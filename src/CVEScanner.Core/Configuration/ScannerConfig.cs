@@ -14,6 +14,12 @@ public sealed class ScannerConfig
 
     /// <summary>In Azure Pipelines: open a PR that changes an apt version in this file to the version that fixes its CVEs.</summary>
     public bool PullRequests { get; set; }
+
+    /// <summary>
+    /// Close open CVE work items that the current versions no longer have: the CVE record says "not affected",
+    /// or OSV.dev no longer lists it for the apt version. "Not verified" ones stay open.
+    /// </summary>
+    public bool CloseFixed { get; set; }
 }
 
 public sealed class FilterConfig

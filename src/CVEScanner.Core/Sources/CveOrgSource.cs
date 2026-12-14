@@ -57,6 +57,8 @@ public sealed class CveOrgSource(HttpClient httpClient, Action<string>? log = nu
             .ToList();
     }
 
+    public Task<CveRecord?> GetByIdAsync(string cveId, CancellationToken cancellationToken) => TryGetRecordAsync(cveId, cancellationToken);
+
     private async Task<CveRecord?> TryGetRecordAsync(string id, CancellationToken ct)
     {
         try

@@ -120,6 +120,8 @@ public class AptTests
         public string Name => "cve.org";
         public Task<IReadOnlyList<CveRecord>> GetChangedSinceAsync(DateTimeOffset since, DateTimeOffset? until, bool includeUpdated, CancellationToken ct) =>
             throw new InvalidOperationException("cve.org should not be called for apt-only configs.");
+        public Task<CveRecord?> GetByIdAsync(string id, CancellationToken ct) =>
+            throw new InvalidOperationException("cve.org should not be called for apt-only configs.");
     }
 
     private const string Repo = "https://dev.azure.com/org/proj/_apis/git/repositories/repo";

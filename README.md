@@ -172,6 +172,21 @@ Version Check: nginx 1.24.0-2ubuntu7.5 is affected, upgrade nginx to 1.24.0-2ubu
 - Uses `SYSTEM_ACCESSTOKEN` (no PAT). Give the project's Build Service **Contribute**, **Create branch** and **Contribute to pull requests** on the repository.
 - `components.yml` must be in the repository the pipeline checks out (`$(Build.SourcesDirectory)`). With `--dry-run`, or without `pullRequests`, the upgrade is only printed.
 
+#### Close fixed work items (`closeFixed`)
+
+After an upgrade, change the version in `components.yml`; the next scan closes the work items it no longer applies to.
+
+```yaml
+closeFixed: true
+components:
+  - name: PostgreSQL
+    version: "18.7"          # was 18.6: its open CVE work items are re-checked against 18.7
+```
+
+- Every run (not `--dry-run`) re-checks the open work items tagged `CVEScanner` that have a CVE ID in the title, for the components named in the title.
+- It closes one only on a clear answer: the CVE record says every one of those versions is **not affected**, or, for `apt:` packages, OSV.dev no longer lists the CVE for the installed version. "Not verified", "other product", components no longer in the file, and records that can't be read stay open.
+- Closing sets the state to `closedState` (Azure DevOps notifier setting, default `Closed`; use `Done` for Scrum/Basic) and adds a comment, e.g. *Closed by CVEScanner: PostgreSQL 18.7 not affected.* Reopen it if that's wrong.
+
 ### Output
 
 ```

@@ -14,6 +14,8 @@ public class CveScannerTests
         public string Name => "stub";
         public Task<IReadOnlyList<CveRecord>> GetChangedSinceAsync(DateTimeOffset since, DateTimeOffset? until, bool includeUpdated, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<CveRecord>>(cves);
+        public Task<CveRecord?> GetByIdAsync(string id, CancellationToken ct) =>
+            Task.FromResult(cves.FirstOrDefault(c => c.Id == id));
     }
 
     private sealed class RecordingNotifier(bool fail = false) : INotifier

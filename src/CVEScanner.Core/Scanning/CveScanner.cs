@@ -23,11 +23,13 @@ public sealed class CveScanner(ICveSource source, IReadOnlyList<INotifier> notif
         var scanned = changed.Count;
 
         var upgrades = new List<AptUpgrade>();
+        var aptOpen = new Dictionary<ComponentConfig, HashSet<string>>();
         foreach (var component in aptComponents)
         {
             if (aptSource is null || config.Os is null) throw new InvalidOperationException("apt components need os and an OsvAptSource.");
             var vulns = await aptSource.GetAsync(component.AptPackage, config.Os, component.Apt!, ct);
             scanned += vulns.Count;
+            aptOpen[component] = vulns.Select(v => v.CveId).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var records = vulns.Select(v => ToRecord(v, component)).ToList();
             var relevant = vulns.Zip(records).Where(x => filter.MeetsSeverity(x.Second)).ToList();
             log?.Invoke($"{component}: {relevant.Count} open CVE(s) at severity >= {config.Filters.MinimumSeverity} on OSV.dev.");
@@ -64,7 +66,53 @@ public sealed class CveScanner(ICveSource source, IReadOnlyList<INotifier> notif
             }
         }
 
-        return new ScanResult(scanned, matches, failures, upgrades);
+        var closed = new List<string>();
+        if (!dryRun && config.CloseFixed)
+        {
+            foreach (var notifier in notifiers)
+            {
+                if (notifier is not ICveWorkItems items) continue;
+                try
+                {
+                    foreach (var item in await items.GetOpenAsync(ct))
+                    {
+                        if (await FixedReasonAsync(item, filter, cveOrgComponents, aptOpen, ct) is not { } reason) continue;
+                        await items.CloseAsync(item, reason, ct);
+                        closed.Add(item.CveId);
+                        log?.Invoke($"{notifier.Name}: closed #{item.Id} {item.CveId}: {reason}");
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    failures.Add($"{notifier.Name} (closeFixed): {ex.Message}");
+                    log?.Invoke($"{notifier.Name} (closeFixed): FAILED - {ex.Message}");
+                }
+            }
+        }
+
+        return new ScanResult(scanned, matches, failures, upgrades, closed);
+    }
+
+    /// <summary>
+    /// Why an open item can be closed, or null to keep it. Only components it was opened for count, and only a clear
+    /// answer closes it: every one of them "not affected" on cve.org, or no longer open on OSV.dev for its apt version.
+    /// Not verified, other product, a component no longer configured, or an unreadable record: keep.
+    /// </summary>
+    private async Task<string?> FixedReasonAsync(OpenCveWorkItem item, CveFilter filter, IReadOnlyList<ComponentConfig> cveOrgComponents,
+        IReadOnlyDictionary<ComponentConfig, HashSet<string>> aptOpen, CancellationToken ct)
+    {
+        var apt = aptOpen.Where(a => item.IsFor(a.Key.Name)).ToList();
+        if (apt.Count > 0)
+            return apt.All(a => !a.Value.Contains(item.CveId))
+                ? $"no longer open on OSV.dev for {string.Join(", ", apt.Select(a => a.Key))}"
+                : null;
+
+        if (!cveOrgComponents.Any(c => item.IsFor(c.Name)) || await source.GetByIdAsync(item.CveId, ct) is not { } record)
+            return null;
+        var checks = filter.Check(record).Where(m => item.IsFor(m.Name)).ToList();
+        return checks.Count > 0 && checks.All(m => m.Status == VersionStatus.NotAffected)
+            ? $"{string.Join(", ", checks.Select(m => m.Label))} not affected"
+            : null;
     }
 
     private static CveRecord ToRecord(AptVulnerability v, ComponentConfig component)
@@ -85,7 +133,7 @@ public sealed class CveScanner(ICveSource source, IReadOnlyList<INotifier> notif
 }
 
 public sealed record ScanResult(int ScannedCount, IReadOnlyList<CveRecord> Matches, IReadOnlyList<string> NotifierFailures,
-    IReadOnlyList<AptUpgrade>? Upgrades = null);
+    IReadOnlyList<AptUpgrade>? Upgrades = null, IReadOnlyList<string>? Closed = null);
 
 /// <summary>An apt package to upgrade: the lowest version that fixes all its open CVEs that have a fix.</summary>
 public sealed record AptUpgrade(ComponentConfig Component, string Target, IReadOnlyList<CveRecord> Cves);
