@@ -184,7 +184,7 @@ components:
 ```
 
 - Every run (not `--dry-run`) re-checks the open work items tagged `CVEScanner` that have a CVE ID in the title, for the components named in the title.
-- It closes one only on a clear answer: the CVE record says every one of those versions is **not affected**, or, for `apt:` packages, OSV.dev no longer lists the CVE for the installed version. "Not verified", "other product", components no longer in the file, and records that can't be read stay open.
+- It closes one only on a clear answer: the CVE record says every one of those versions is **not affected** or names **another product** (the component was only mentioned in the text; kept with `includeOtherProducts: true`), or, for `apt:` packages, OSV.dev no longer lists the CVE for the installed version. "Not verified", components no longer in the file, and records that can't be read stay open. So a "not verified" card closes by itself once the record gets version data that rules your version out.
 - Closing sets the state to `closedState` (Azure DevOps notifier setting, default `Closed`; use `Done` for Scrum/Basic) and adds a comment, e.g. *Closed by CVEScanner: PostgreSQL 18.7 not affected.* Reopen it if that's wrong.
 
 ### Output

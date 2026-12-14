@@ -76,7 +76,7 @@ public sealed class CveScanner(ICveSource source, IReadOnlyList<INotifier> notif
                 {
                     foreach (var item in await items.GetOpenAsync(ct))
                     {
-                        if (await FixedReasonAsync(item, filter, cveOrgComponents, aptOpen, ct) is not { } reason) continue;
+                        if (await FixedReasonAsync(item, filter, cveOrgComponents, aptOpen, config.Filters.IncludeOtherProducts, ct) is not { } reason) continue;
                         await items.CloseAsync(item, reason, ct);
                         closed.Add(item.CveId);
                         log?.Invoke($"{notifier.Name}: closed #{item.Id} {item.CveId}: {reason}");
@@ -95,11 +95,12 @@ public sealed class CveScanner(ICveSource source, IReadOnlyList<INotifier> notif
 
     /// <summary>
     /// Why an open item can be closed, or null to keep it. Only components it was opened for count, and only a clear
-    /// answer closes it: every one of them "not affected" on cve.org, or no longer open on OSV.dev for its apt version.
-    /// Not verified, other product, a component no longer configured, or an unreadable record: keep.
+    /// answer closes it: every one of them "not affected" or (unless includeOtherProducts) about another product on
+    /// cve.org, or no longer open on OSV.dev for its apt version.
+    /// Not verified, a component no longer configured, or an unreadable record: keep.
     /// </summary>
     private async Task<string?> FixedReasonAsync(OpenCveWorkItem item, CveFilter filter, IReadOnlyList<ComponentConfig> cveOrgComponents,
-        IReadOnlyDictionary<ComponentConfig, HashSet<string>> aptOpen, CancellationToken ct)
+        IReadOnlyDictionary<ComponentConfig, HashSet<string>> aptOpen, bool keepOtherProducts, CancellationToken ct)
     {
         var apt = aptOpen.Where(a => item.IsFor(a.Key.Name)).ToList();
         if (apt.Count > 0)
@@ -110,9 +111,13 @@ public sealed class CveScanner(ICveSource source, IReadOnlyList<INotifier> notif
         if (!cveOrgComponents.Any(c => item.IsFor(c.Name)) || await source.GetByIdAsync(item.CveId, ct) is not { } record)
             return null;
         var checks = filter.Check(record).Where(m => item.IsFor(m.Name)).ToList();
-        return checks.Count > 0 && checks.All(m => m.Status == VersionStatus.NotAffected)
-            ? $"{string.Join(", ", checks.Select(m => m.Label))} not affected"
-            : null;
+        if (checks.Count == 0 || !checks.All(m => m.Status == VersionStatus.NotAffected ||
+                                                  (m.Status == VersionStatus.OtherProduct && !keepOtherProducts)))
+            return null;
+        // A card for "not verified" that turns out to name another product (the component was only mentioned in the text).
+        return checks.Any(m => m.Status == VersionStatus.OtherProduct)
+            ? $"it is about {string.Join(", ", record.Affected.Select(a => a.Label).Distinct())}, not {string.Join(", ", checks.Select(m => m.Name))}"
+            : $"{string.Join(", ", checks.Select(m => m.Label))} not affected";
     }
 
     private static CveRecord ToRecord(AptVulnerability v, ComponentConfig component)

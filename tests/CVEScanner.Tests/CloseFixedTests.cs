@@ -64,6 +64,25 @@ public class CloseFixedTests
         Assert.Equal(["CVE-2026-1"], result.Closed!);
     }
 
+    [Fact]
+    public async Task Closes_a_card_whose_cve_turns_out_to_be_another_product()
+    {
+        // e.g. CVE-2026-19496: sources-api-go, PostgreSQL only mentioned in the text.
+        var other = Fixtures.Cve("CVE-2026-1", summary: "SQL injection allows arbitrary PostgreSQL function execution") with
+        {
+            Affected = [new AffectedProduct("", "sources-api-go", "affected", [])],
+        };
+        var board = new Board(Fixed);
+        await new CveScanner(new Source(other), [board]).RunAsync(Config("18.6"), DateTimeOffset.UtcNow, dryRun: false, CancellationToken.None);
+        Assert.Equal("it is about sources-api-go, not PostgreSQL", Assert.Single(board.Closed).Reason);
+
+        var keep = Config("18.6");
+        keep.Filters.IncludeOtherProducts = true;   // the user wants these cards
+        var kept = new Board(Fixed);
+        await new CveScanner(new Source(other), [kept]).RunAsync(keep, DateTimeOffset.UtcNow, dryRun: false, CancellationToken.None);
+        Assert.Empty(kept.Closed);
+    }
+
     [Theory]
     [InlineData("18.6", false, false)]   // still affected
     [InlineData("18.7", true, false)]    // dry run
